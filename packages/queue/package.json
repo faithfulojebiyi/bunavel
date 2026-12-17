@@ -36,12 +36,12 @@
   },
   "devDependencies": {
     "@bunavel/core": "workspace:*",
-    "bullmq": "^6.7.12",
+    "bullmq": "^6.7.14",
     "ioredis": "^6.1.1"
   },
   "peerDependencies": {
     "@bunavel/core": "workspace:^",
-    "bullmq": "^6.7.12",
+    "bullmq": "^6.7.14",
     "ioredis": "^6.1.1"
   },
   "peerDependenciesMeta": {
