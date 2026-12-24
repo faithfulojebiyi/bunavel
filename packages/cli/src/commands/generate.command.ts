@@ -165,10 +165,11 @@ export const generateCommand: Command = {
         }
 
         sourceRoot = resolveProject(loaded, values.project as string | undefined).sourceRoot;
-        const base = join(
-          sourceRoot,
-          (values.path as string | undefined) ?? schematic.defaultPath ?? '',
-        );
+        const defaultPath =
+          typeof schematic.defaultPath === 'function'
+            ? schematic.defaultPath(loaded.config)
+            : schematic.defaultPath;
+        const base = join(sourceRoot, (values.path as string | undefined) ?? defaultPath ?? '');
 
         if (relative(loaded.root, base).startsWith('..'))
           throw new CliError('--path must stay inside the workspace.');

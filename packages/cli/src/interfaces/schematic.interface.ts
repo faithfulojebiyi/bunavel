@@ -1,6 +1,6 @@
 import type { Tree } from '../utils/tree';
 import type { Names } from '../utils/names';
-import type { LoadedConfig } from './config.interface';
+import type { BunavelConfig, LoadedConfig } from './config.interface';
 
 /** The `@Module({...})` arrays a generated class can be registered in. */
 export type ModuleArray = 'imports' | 'controllers' | 'providers' | 'exports';
@@ -44,8 +44,11 @@ export interface Schematic {
   description: string;
   /** False for schematics whose files never get a folder of their own (decorators, mail templates). */
   folder?: boolean;
-  /** Where files go when `--path` isn't given, relative to the source root. Default: the source root. */
-  defaultPath?: string;
+  /**
+   * Where files go when `--path` isn't given, relative to the source root, or read from the
+   * config. Default: the source root.
+   */
+  defaultPath?: string | ((config: BunavelConfig) => string);
   /** App and library schematics work on the workspace, not inside a project. */
   workspace?: boolean;
   run(ctx: SchematicContext): SchematicResult | Promise<SchematicResult>;

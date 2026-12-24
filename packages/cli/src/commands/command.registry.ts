@@ -48,6 +48,19 @@ export const COMMAND_HEADERS = {
     summary: 'Create, check or print the transactional outbox tables (migrate, status, sql)',
     group: 'other',
   },
+  migrate: {
+    name: 'migrate',
+    aliases: [],
+    summary:
+      'Apply, roll back or list the migrations of an app on bunavel/sql (up, rollback, reset, status)',
+    group: 'other',
+  },
+  seed: {
+    name: 'seed',
+    aliases: [],
+    summary: 'Run the seeders of an app on bunavel/sql, with the app booted for its providers',
+    group: 'other',
+  },
   info: {
     name: 'info',
     aliases: ['i'],
@@ -85,6 +98,8 @@ const LOADERS: Record<CommandName, () => Promise<Command>> = {
   build: () => import('./build.command').then((m) => m.buildCommand),
   repl: () => import('./repl.command').then((m) => m.replCommand),
   outbox: () => import('./outbox.command').then((m) => m.outboxCommand),
+  migrate: () => import('./migrate.command').then((m) => m.migrateCommand),
+  seed: () => import('./seed.command').then((m) => m.seedCommand),
   info: () => import('./info.command').then((m) => m.infoCommand),
   completion: () => import('./completion.command').then((m) => m.completionCommand),
   help: () => import('./help.command').then((m) => m.helpCommand),

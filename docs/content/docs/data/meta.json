@@ -1,4 +1,14 @@
 {
   "title": "Data",
-  "pages": ["overview", "sql", "typeorm", "drizzle", "mongodb", "prisma", "redis", "caching"]
+  "pages": [
+    "overview",
+    "sql",
+    "migrations",
+    "typeorm",
+    "drizzle",
+    "mongodb",
+    "prisma",
+    "redis",
+    "caching"
+  ]
 }

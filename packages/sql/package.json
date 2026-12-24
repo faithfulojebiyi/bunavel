@@ -2,7 +2,7 @@
   "name": "@bunavel/sql",
   "version": "0.2.1",
   "private": true,
-  "description": "SqlModule on Bun's native SQL client.",
+  "description": "SqlModule on Bun's native SQL client, with versioned migrations and seeders.",
   "keywords": [
     "bun",
     "bunavel",
@@ -29,15 +29,18 @@
     "LICENSE"
   ],
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./migrations": "./src/migrations/index.ts"
   },
   "engines": {
     "bun": ">=1.5.0"
   },
   "devDependencies": {
-    "@bunavel/core": "workspace:*"
+    "@bunavel/core": "workspace:*",
+    "@bunavel/store-kit": "workspace:*"
   },
   "peerDependencies": {
-    "@bunavel/core": "workspace:^"
+    "@bunavel/core": "workspace:^",
+    "@bunavel/store-kit": "workspace:^"
   }
 }

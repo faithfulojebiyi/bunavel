@@ -8,6 +8,7 @@ export { addToModule } from './utils/module-registrar';
 export type {
   BunavelConfig,
   BuildConfig,
+  DatabaseConfig,
   GenerateOptions,
   ProjectConfig,
   ProjectType,

@@ -1,6 +1,7 @@
 import type { SQL } from 'bun';
 import type { MigrationLockNames } from '../interfaces/migration-lock-names.interface';
 import type { SqlDialectName } from '../store-kit.types';
+import { withSessionLock } from './with-session-lock';
 
 /**
  * Run `fn` under a database-wide lock, so instances booting together migrate once: an advisory
@@ -23,19 +24,6 @@ export async function withMigrationLock<T>(
       return fn(tx);
     }) as Promise<T>;
 
-  const c = await sql.reserve();
-
-  try {
-    const [row] = await c<Array<{ ok: number | null }>>`select get_lock(${names.mysql}, 60) as ok`;
-
-    if (Number(row?.ok) !== 1) throw new Error('timed out waiting for the migration lock');
-
-    try {
-      return await fn(c);
-    } finally {
-      await c`select release_lock(${names.mysql})`.catch(() => {});
-    }
-  } finally {
-    c.release();
-  }
+  // MySQL: DDL commits at once, so a session lock on a reserved connection is all there is.
+  return withSessionLock(sql, dialect, names, fn);
 }

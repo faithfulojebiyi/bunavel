@@ -93,6 +93,19 @@ export interface GenerateOptions {
   flat?: boolean;
 }
 
+/**
+ * Where `bunavel migrate`, `bunavel seed` and `generate migration|seeder` look. Folders are
+ * relative to the project's source root.
+ */
+export interface DatabaseConfig {
+  /** Migration files. Default `database/migrations`. */
+  migrations?: string;
+  /** Seed files. Default `database/seeders`. */
+  seeders?: string;
+  /** The table recording applied migrations. Default `bunavel_migrations`. */
+  table?: string;
+}
+
 /** The contents of `bunavel.config.ts` (`defineConfig({...})`) or `bunavel.json`. */
 export interface BunavelConfig {
   $schema?: string;
@@ -110,6 +123,7 @@ export interface BunavelConfig {
   generateOptions?: GenerateOptions;
   build?: BuildConfig;
   start?: StartConfig;
+  database?: DatabaseConfig;
 }
 
 /** A project after defaults are applied, as commands see it. */

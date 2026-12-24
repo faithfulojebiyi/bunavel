@@ -77,6 +77,8 @@ Each class gets a folder of its own and a `.spec.ts` file. Change that per run w
 | `task`        | `cron`, `scheduled`   | A `@Cron` task (`bunavel/schedule`).                                               | `providers`        |
 | `health`      | `indicator`, `hi`     | A `custom()` health indicator (`bunavel/health`), in `src/health/`.                | not registered     |
 | `mail`        | `email`, `template`   | A React Email template (`bunavel/mail`), in `src/emails/`.                         | not registered     |
+| `migration`   | `mig`                 | A timestamped migration for `bunavel migrate`, in `src/database/migrations/`.      | not registered     |
+| `seeder`      |                       | A seed file for `bunavel seed`, in `src/database/seeders/`.                        | not registered     |
 
 `bunavel generate --help` prints the same list. A few schematics need more than a file:
 
@@ -90,6 +92,8 @@ Each class gets a folder of its own and a `.spec.ts` file. Change that per run w
 - **`health`** prints how to add the check to `HealthModule.forRoot({ checks })`.
 - **`mail`** writes a `.tsx` file (no spec) and prints the packages React Email needs.
 - **`health` and `mail`** files go straight into `src/health/` and `src/emails/`, or `--path`.
+- **`migration` and `seeder`** files go into the folders of the `database` config, or `--path`. Their
+  names take no folders.
 
 ### Module registration
 
@@ -285,6 +289,66 @@ bunavel outbox sql --dialect mysql > migrations/0007_outbox.sql
 ```
 
 `--url` defaults to `$DATABASE_URL` and takes `postgres://`, `mysql://`, `mariadb://` and `sqlite://` URLs. It is never printed. `--table` and `--inbox-table` must match the `table` and `inboxTable` you gave `OutboxModule`.
+
+## migrate
+
+`bunavel migrate [action]` runs the migrations of an app that writes SQL with `bunavel/sql`. See
+[Migrations and seeders](/docs/data/migrations).
+
+| Action     | What it does                                                                                 |
+| ---------- | -------------------------------------------------------------------------------------------- |
+| `up`       | The default. Applies the pending migrations in name order, as one batch.                     |
+| `rollback` | Undoes the last batch, or the last `--step` migrations.                                      |
+| `reset`    | Undoes every migration. Needs `--force` when `NODE_ENV` or `BUN_ENV` is `production`.        |
+| `status`   | Lists every migration as applied, pending or missing. Exits 1 when some are pending, for CI. |
+
+```sh
+bunavel migrate
+bunavel migrate status
+bunavel migrate rollback --step 2
+```
+
+The command runs in a process that loads the app's env files, as `start` does, and imports the
+migration files there.
+
+| Flag                | Short | Description                                                                  |
+| ------------------- | ----- | ---------------------------------------------------------------------------- |
+| `--url <url>`       |       | Database URL. Default: `$DATABASE_URL`. Never printed.                       |
+| `--step <n>`        |       | With `rollback`: undo this many migrations instead of the last batch.        |
+| `--force`           |       | With `reset`: run even when `NODE_ENV` or `BUN_ENV` is `production`.         |
+| `--dir <dir>`       |       | Migrations folder. Default: `database.migrations` under the source root.     |
+| `--table <name>`    |       | The table recording applied migrations. Default: `bunavel_migrations`.       |
+| `--project <name>`  | `-p`  | App to migrate, in a monorepo. Default: `defaultProject`, else the only app. |
+| `--env-file <file>` |       | Load this env file instead of `.env`. Repeatable.                            |
+| `--config <file>`   | `-c`  | Config file.                                                                 |
+
+## seed
+
+`bunavel seed [names...]` boots the app without a server and runs its seeders: every one in
+name order, or those named, in the order given. A name matches with or without its leading
+number (`users` runs `02-users.seeder.ts`).
+
+```sh
+bunavel seed
+bunavel seed roles users
+bunavel seed --no-app --url sqlite://dev.db
+```
+
+Booting runs the app's lifecycle hooks, so its `onApplicationBootstrap` work (schedules, queue
+workers, outbox relays) runs until the seeders end; `--no-app` skips it. The seeders' `sql` is the
+app's `SqlModule` connection, else `$DATABASE_URL`. With `--url` it is that database, while the
+app's services keep their own connection. Env files load as they do for `start`, and a relative
+SQLite path in `--url` is relative to where you run the command.
+
+| Flag                | Short | Description                                                                |
+| ------------------- | ----- | -------------------------------------------------------------------------- |
+| `--url <url>`       |       | Database URL. Default: the app's `Sql` connection, else `$DATABASE_URL`.   |
+| `--[no-]app`        |       | Boot the app so seeders can `get()` its providers. Default: on.            |
+| `--module <file>`   |       | The file exporting the root module. Default: `app.module.ts`, as `routes`. |
+| `--dir <dir>`       |       | Seeders folder. Default: `database.seeders` under the source root.         |
+| `--project <name>`  | `-p`  | App to seed, in a monorepo. Default: `defaultProject`, else the only app.  |
+| `--env-file <file>` |       | Load this env file instead of `.env`. Repeatable.                          |
+| `--config <file>`   | `-c`  | Config file.                                                               |
 
 ## Mistakes and suggestions
 

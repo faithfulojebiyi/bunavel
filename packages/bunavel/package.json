@@ -35,6 +35,7 @@
     "./cli": "./src/cli.ts",
     "./ws": "./src/ws.ts",
     "./sql": "./src/sql.ts",
+    "./sql/migrations": "./src/sql-migrations.ts",
     "./redis": "./src/redis.ts",
     "./storage": "./src/storage.ts",
     "./config": "./src/config.ts",

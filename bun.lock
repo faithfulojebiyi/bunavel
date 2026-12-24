@@ -121,16 +121,19 @@
         "@bunavel/core": "workspace:*",
         "@bunavel/http": "workspace:*",
         "@bunavel/outbox": "workspace:*",
+        "@bunavel/sql": "workspace:*",
       },
       "peerDependencies": {
         "@bunavel/client": "workspace:^",
         "@bunavel/core": "workspace:^",
         "@bunavel/http": "workspace:^",
         "@bunavel/outbox": "workspace:^",
+        "@bunavel/sql": "workspace:^",
       },
       "optionalPeers": [
         "@bunavel/client",
         "@bunavel/outbox",
+        "@bunavel/sql",
       ],
     },
     "packages/client": {
@@ -577,9 +580,11 @@
       "version": "0.2.1",
       "devDependencies": {
         "@bunavel/core": "workspace:*",
+        "@bunavel/store-kit": "workspace:*",
       },
       "peerDependencies": {
         "@bunavel/core": "workspace:^",
+        "@bunavel/store-kit": "workspace:^",
       },
     },
     "packages/storage": {

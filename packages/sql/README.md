@@ -10,7 +10,7 @@
 bun add bunavel
 ```
 
-`bunavel` re-exports it as `bunavel/sql`.
+`bunavel` re-exports it as `bunavel/sql`, and its migrations and seeders as `bunavel/sql/migrations`.
 
 ## Example
 
@@ -41,9 +41,20 @@ export class CatsRepository {
 export class AppModule {}
 ```
 
+## Migrations
+
+```ts
+import { Migrator } from 'bunavel/sql/migrations';
+
+await new Migrator(sql, { directory: 'src/database/migrations' }).up();
+```
+
+Or from the CLI: `bunavel migrate`, `bunavel migrate rollback`, `bunavel seed`.
+
 ## Documentation
 
 - [/docs/data/sql](https://github.com/faithfulojebiyi/bunavel/blob/main/docs/content/docs/data/sql.mdx)
+- [/docs/data/migrations](https://github.com/faithfulojebiyi/bunavel/blob/main/docs/content/docs/data/migrations.mdx)
 
 ## License
 

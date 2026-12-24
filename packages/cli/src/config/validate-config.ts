@@ -129,6 +129,8 @@ export function validateConfig(raw: unknown, file: string): BunavelConfig {
   const generate = (v: unknown, p: string) => checkShape(v, { spec: bool, flat: bool }, p, issues);
   const build = (v: unknown, p: string) => checkShape(v, BUILD, p, issues);
   const start = (v: unknown, p: string) => checkShape(v, { envFile: strings }, p, issues);
+  const database = (v: unknown, p: string) =>
+    checkShape(v, { migrations: relPath, seeders: relPath, table: str }, p, issues);
 
   const projects = (v: unknown, p: string) => {
     if (!isObject(v)) return void issues.push(`${p} must map project names to projects`);
@@ -147,7 +149,13 @@ export function validateConfig(raw: unknown, file: string): BunavelConfig {
     }
   };
 
-  checkShape(raw, TOP, '', issues, { generateOptions: generate, build, start, projects });
+  checkShape(raw, TOP, '', issues, {
+    generateOptions: generate,
+    build,
+    start,
+    database,
+    projects,
+  });
   const config = (isObject(raw) ? raw : {}) as BunavelConfig;
 
   if (config.monorepo && !config.projects)

@@ -4,29 +4,10 @@
 import { dirname, relative } from 'node:path';
 import type { Class } from '@bunavel/core';
 import { findRootModule } from '../utils/find-root-module';
+import { loadEntry } from '../utils/load-entry';
 
 type Http = typeof import('@bunavel/http');
 type Generate = typeof import('@bunavel/client/generate');
-
-/** A bunavel entry as seen from `dir`, else from the project root; undefined when neither has it. */
-function resolveFrom(entry: string, dir: string): string | undefined {
-  for (const from of [dir, process.cwd()]) {
-    try {
-      return Bun.resolveSync(entry, from);
-    } catch {
-      // try the next folder
-    }
-  }
-
-  return undefined;
-}
-
-/** The app's own copy of an entry, so the routes are read with the classes the app uses. */
-async function load<T>(entry: string, fallback: () => Promise<T>, dir: string): Promise<T> {
-  const path = resolveFrom(entry, dir);
-
-  return path ? ((await import(path)) as T) : fallback();
-}
 
 function fail(message: string): never {
   console.error(`bunavel routes: ${message}`);
@@ -48,8 +29,8 @@ try {
   fail((error as Error).message);
 }
 
-const { Bunavel } = await load<Http>('bunavel', () => import('@bunavel/http'), dir);
-const generate = await load<Generate>(
+const { Bunavel } = await loadEntry<Http>('bunavel', () => import('@bunavel/http'), dir);
+const generate = await loadEntry<Generate>(
   'bunavel/client/generate',
   () => import('@bunavel/client/generate'),
   dir,

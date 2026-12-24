@@ -20,6 +20,22 @@ minor release may include breaking changes.
   registered and its schedule checked at boot, but it isn't started and `runOnInit` doesn't run it, as
   in `@Cron('0 3 * * *', { enabled: process.env.JOBS === 'on' })`. `SchedulerRegistry.get(name)` can
   `start()` it later or `run()` it once. The default is `true`.
+- **Migrations and seeders for apps on `bunavel/sql`: `bunavel/sql/migrations`, `bunavel migrate`
+  and `bunavel seed`.** Migration files in `src/database/migrations` export `up(sql)` and
+  `down(sql)`, or are plain `.sql` files with `-- up` and `-- down` sections (exact lines; a near
+  miss such as `-- Down` is an error, never a comment). `bunavel migrate`
+  applies the pending ones in name order as one batch, each in a transaction of its own with the
+  row recording it in `bunavel_migrations`, under a database-wide lock so two deploys apply each
+  migration once. `rollback` undoes the last batch (or `--step` migrations), `reset` undoes them
+  all and needs `--force` in production (`NODE_ENV` or `BUN_ENV`), and `status` exits 1 when some are pending. A migration
+  can opt out of its transaction (`export const transaction = false`, or a `-- transaction: false`
+  line in a `.sql` file's header); MySQL commits DDL at once,
+  as documented. Seed files in `src/database/seeders` export `seed(sql, context)`; `bunavel seed`
+  boots the app without a server so `context.get()` returns its providers, uses its `SqlModule`
+  connection, and runs every seeder in name order or only those named.
+  `bunavel g migration <name>` writes a timestamped migration and `bunavel g seeder <name>` a seed
+  file. The folders and table are set under `database` in the config. The same runs from code with
+  `new Migrator(sql, { directory }).up()` and `runSeeders()`. Postgres, MySQL/MariaDB and SQLite.
 
 ### Changed
 

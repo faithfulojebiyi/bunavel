@@ -5,6 +5,7 @@ export { resolveProject } from './resolve-project';
 export type {
   BunavelConfig,
   BuildConfig,
+  DatabaseConfig,
   GenerateOptions,
   ProjectConfig,
   ProjectType,

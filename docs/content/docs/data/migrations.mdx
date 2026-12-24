@@ -1,0 +1,279 @@
+---
+title: Migrations and seeders
+description: Version the schema and seed the data of an app that writes SQL with bunavel/sql.
+---
+
+An app that writes SQL with [`bunavel/sql`](/docs/data/sql) keeps its schema in migration files and
+its starting data in seed files. `bunavel/sql/migrations` runs both on `Bun.sql`, for Postgres,
+MySQL/MariaDB and SQLite. The CLI wraps it as `bunavel migrate` and `bunavel seed`.
+
+Apps on an ORM keep their ORM's migrations: see the [overview](/docs/data/overview).
+
+## Writing a migration
+
+Generate one with the CLI:
+
+```sh
+bunavel g migration create-users
+```
+
+It writes `src/database/migrations/20261224120000-create-users.ts`. The name starts with a UTC
+timestamp, and migrations run in name order. A migration exports `up()` and, to roll it back,
+`down()`. Both get Bun's `SQL` client:
+
+```ts title="src/database/migrations/20261224120000-create-users.ts"
+import type { SQL } from 'bun';
+
+export async function up(sql: SQL) {
+  await sql`
+    create table users (
+      id integer primary key,
+      email text not null unique
+    )
+  `;
+  await sql`create index users_email on users (email)`;
+}
+
+export async function down(sql: SQL) {
+  await sql`drop table users`;
+}
+```
+
+`sql` is the transaction the migration runs in, so everything in
+[Bun's SQL documentation](https://bun.com/docs/runtime/sql) applies: tagged templates, `sql.unsafe()`
+for DDL built as text, and `sql.file()` for a file of statements. A default export with `up` and
+`down` works as well.
+
+### Plain SQL files
+
+A `.sql` file is a migration too. A `-- up` line starts the statements to apply, and a `-- down`
+line the statements that undo them. A file without these lines is all `up`, with no `down`:
+
+```sql title="src/database/migrations/20261224130000-add-posts.sql"
+-- up
+create table posts (id integer primary key, user_id integer not null);
+create index posts_user on posts (user_id);
+
+-- down
+drop table posts;
+```
+
+Each section runs as one string with several statements, so it takes no parameters.
+
+A marker is a whole line of its own: exactly `-- up` or `-- down`, lowercase, from the first
+column, with nothing after it but spaces. A line that is almost a marker, such as `-- Down`,
+`--down` or an indented `-- down`, stops every command with a `MigrationError` naming the line,
+before anything runs: read as a comment, it would run the down statements with the up ones. A
+comment with more text on the line (`-- down the old index`) is just a comment. The check reads
+lines, not SQL, so a line inside a function body or a string that looks like a marker (an indented
+`-- down`, a `-- Up` on its own line) stops the file too: reword that line, or write the migration
+in TypeScript.
+
+## Running migrations
+
+```sh
+bunavel migrate             # apply the pending ones
+bunavel migrate status      # list them; exits 1 when some are pending
+bunavel migrate rollback    # undo the last batch
+bunavel migrate rollback --step 2
+bunavel migrate reset       # undo them all
+```
+
+The database is `--url`, else `DATABASE_URL`. The command runs in a process that loads the app's
+`.env` files, as `bunavel start` does, so a `DATABASE_URL` there is found. `--env-file` loads
+another file instead. A relative SQLite path in `--url` is relative to where you run the command.
+
+`up` applies every pending migration in name order. Those applied together are a **batch**, and
+`rollback` undoes the last batch, newest first. A migration added with an older name than ones
+already applied still runs, in the next batch.
+
+The applied migrations are rows of the `bunavel_migrations` table: the name, the batch and when it
+ran. `--table` (or `table` in the API) names another table; on Postgres and MySQL it can be
+`schema.name`.
+
+### Transactions and failures
+
+Each migration runs in a transaction of its own, together with the row that records it. When a
+migration throws, its transaction rolls back and the run stops with a `MigrationError` naming it.
+The migrations before it in the run stay applied and recorded. Fix the migration and run `up`
+again.
+
+<Callout type="warn">
+  MySQL and MariaDB commit DDL at once: `create`, `alter` and `drop` end the transaction they run
+  in, and can't be rolled back. A migration that fails after one keeps what ran before the failure,
+  and isn't recorded. Put one DDL statement in each migration there, or write it so it can run twice
+  (`create table if not exists`).
+</Callout>
+
+Some statements refuse to run in a transaction, such as `create index concurrently` on Postgres, or
+`pragma foreign_keys = off` and `vacuum` on SQLite. Export `transaction = false` from that
+migration. It then runs on its own, and a failure halfway leaves what it did:
+
+```ts title="src/database/migrations/20261224140000-index-emails.ts"
+import type { SQL } from 'bun';
+
+export const transaction = false;
+
+export async function up(sql: SQL) {
+  await sql`create index concurrently users_email_lower on users (lower(email))`;
+}
+```
+
+In a `.sql` file, a `-- transaction: false` line does the same. It goes in the file's header: the
+`--` and `/* */` comments and blank lines before the `-- up` line, or before the first statement of
+a file without markers. It follows the markers' rule (a whole line, from the first column,
+lowercase). A near miss such as `-- transaction:false` or `-- Transaction: off` is an error, and so
+is the line anywhere after the header. `-- transaction: true` is refused too: a transaction is the
+default, so leave the line out. Other comments that start with "transaction:" are just comments.
+
+```sql title="src/database/migrations/20261224140000-index-emails.sql"
+-- transaction: false
+-- up
+create index concurrently users_email_lower on users (lower(email));
+-- down
+drop index concurrently users_email_lower;
+```
+
+### Two deploys at once
+
+A run holds a database-wide lock, so two deploys that migrate together apply each migration once:
+the second waits and then finds nothing pending. On Postgres it is an advisory lock, held by the
+run's connection for as long as the run takes. On MySQL it is `GET_LOCK()`, and a run waits up to
+60 seconds for it (`lockTimeout` in the API).
+
+SQLite has no lock a run can hold. Each migration in a transaction takes the file's write lock
+(`BEGIN IMMEDIATE`) and checks again that it is still pending, so it runs once. A migration with
+`transaction = false` takes no lock: it is checked just before it runs, and two processes reaching
+it at the same moment can both run it. The second then fails on the row that records it. Run
+those migrations from one process.
+
+### Status
+
+```text
+$ bunavel migrate status
+  applied  batch 1   20261224120000-create-users
+  applied  batch 2   20261224130000-add-posts
+  pending            20261224140000-index-emails
+1 migration pending. Run: bunavel migrate
+```
+
+`missing` marks a migration that was applied but whose file is gone. `rollback` refuses to undo
+it, as it refuses a migration with no `down()`, before rolling anything back.
+
+### Reset
+
+`reset` rolls back every applied migration, newest first. It refuses to run while `NODE_ENV` or
+`BUN_ENV` is `production` unless you pass `--force` (`{ force: true }` in the API). There is no command that drops
+every table: a migration's `down()` is the only way back.
+
+## Seeders
+
+Seed files fill the database with the rows an app needs to run, or with sample data for
+development. Generate one:
+
+```sh
+bunavel g seeder users
+```
+
+A seeder exports `seed()`, or a default function. It gets `sql`, and a context whose `get()` returns
+the app's providers:
+
+```ts title="src/database/seeders/users.seeder.ts"
+import type { SQL } from 'bun';
+import type { SeederContext } from 'bunavel/sql/migrations';
+import { PasswordService } from '../../auth/password.service';
+
+export async function seed(sql: SQL, { get }: SeederContext) {
+  const hash = await get(PasswordService).hash('secret');
+
+  await sql`insert into users ${sql({ email: 'ada@example.com', password: hash })}`;
+}
+```
+
+```sh
+bunavel seed              # every seeder, in name order
+bunavel seed roles users  # these two, in this order
+bunavel seed --no-app     # without booting the app
+```
+
+`bunavel seed` boots the app without a server first, from `app.module.ts` next to the entry file
+(`--module` names another file). Booting runs the app's lifecycle hooks, `onApplicationBootstrap`
+included, so work the app starts there (schedules, queue workers, outbox relays) runs while the
+seeders do, and stops when they end. `--no-app` skips all of it.
+
+The `sql` a seeder gets is the app's `SqlModule` connection. With `--url` it is that database
+instead, while the app's services keep their own connection: a seeder that writes through a
+service writes to the app's database. Without the app, or without `SqlModule` in it, `sql` is
+`DATABASE_URL`.
+
+Seeders run in name order. Start the names with a number to order them: `01-roles.seeder.ts`,
+`02-users.seeder.ts`. A name on the command line matches with or without that number, so
+`bunavel seed users` runs `02-users.seeder.ts`. Seeders don't run in a transaction: open one with
+`sql.begin()` where it matters. Nothing records which seeders ran.
+
+## Folders
+
+The files live in `src/database/migrations` and `src/database/seeders`. Set others in the config,
+relative to the source root:
+
+```ts title="bunavel.config.ts"
+export default defineConfig({
+  database: { migrations: 'db/migrations', seeders: 'db/seeders', table: 'schema_migrations' },
+});
+```
+
+`generate` writes there, and `migrate` and `seed` read there. `--dir` points one run at another
+folder. Only the folder itself is read, not its subfolders. In the migrations folder, `index.ts`
+(or `.js`), type declarations (`.d.ts`) and tests (`.spec.ts`, `.test.ts`) are not migrations,
+so an `index.ts` can list the migrations for a bundled app (see below).
+
+## From code
+
+Run migrations from a script, or before the app starts. Migrate before `Bunavel.create()`, with a
+client of its own: creating the app runs `onModuleInit` and `onApplicationBootstrap`, and a hook
+that queries a table would meet the old schema.
+
+```ts title="src/main.ts"
+import { SQL } from 'bun';
+import { join } from 'node:path';
+import { Bunavel } from 'bunavel';
+import { Migrator } from 'bunavel/sql/migrations';
+import { AppModule } from './app.module';
+
+const sql = new SQL(process.env.DATABASE_URL!);
+
+await new Migrator(sql, { directory: join(import.meta.dir, 'database/migrations') }).up();
+await sql.close();
+
+const app = await Bunavel.create(AppModule);
+
+await app.listen({ port: 3000 });
+```
+
+Every instance migrates as it starts; the lock makes the others wait and then find nothing to do.
+To keep a slow migration from holding up every instance, run `bunavel migrate` as a deploy step
+instead.
+
+| Method                 | What it does                                                  |
+| ---------------------- | ------------------------------------------------------------- |
+| `up()`                 | Applies the pending migrations. Resolves `{ names, batch }`.  |
+| `rollback({ steps? })` | Undoes the last batch, or the last `steps` migrations.        |
+| `reset({ force? })`    | Undoes every migration. Refused in production unless `force`. |
+| `status()`             | Every migration as `{ name, status, batch?, appliedAt? }`.    |
+| `migrations()`         | The migrations found, loaded, in the order `up()` runs them.  |
+
+`onMigrated(name, direction, ms)` is called after each migration. An app bundled into one file has
+no migration files to read: pass them as `migrations`, a list of `{ name, up, down? }`, instead of
+`directory`. An `index.ts` in the folder can build that list, and the CLI skips it:
+
+```ts title="src/database/migrations/index.ts"
+import type { NamedMigration } from 'bunavel/sql/migrations';
+import * as createUsers from './20261224120000-create-users';
+
+export const migrations: NamedMigration[] = [
+  { name: '20261224120000-create-users', ...createUsers },
+];
+```
+
+Seeders run with `runSeeders(sql, { directory, only?, app? })`, which resolves the names it ran.
+Pass the booted app as `app` for `get()`, or the seeders themselves as `seeders`.

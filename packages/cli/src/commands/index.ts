@@ -6,9 +6,11 @@ import { generateCommand } from './generate.command';
 import { helpCommand } from './help.command';
 import { infoCommand } from './info.command';
 import { newCommand } from './new.command';
+import { migrateCommand } from './migrate.command';
 import { outboxCommand } from './outbox.command';
 import { replCommand } from './repl.command';
 import { routesCommand } from './routes.command';
+import { seedCommand } from './seed.command';
 import { startCommand } from './start.command';
 
 /** Every command, loaded (the CLI itself loads only the one it runs: see command.registry). */
@@ -20,6 +22,8 @@ export const COMMANDS: Command[] = [
   buildCommand,
   replCommand,
   outboxCommand,
+  migrateCommand,
+  seedCommand,
   infoCommand,
   completionCommand,
   helpCommand,

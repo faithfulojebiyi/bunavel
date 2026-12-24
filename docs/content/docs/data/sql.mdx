@@ -189,6 +189,11 @@ import { traceSql } from 'bunavel/sql';
 const reports = traceSql(new SQL(process.env.REPORTS_URL!));
 ```
 
+## Migrations and seeders
+
+`bunavel/sql/migrations` versions the schema in migration files and fills it from seed files, with
+`bunavel migrate` and `bunavel seed`. See [Migrations and seeders](/docs/data/migrations).
+
 ## Who else uses this connection
 
 Several bunavel modules store their data in SQL and default to `SqlModule`'s connection, or take

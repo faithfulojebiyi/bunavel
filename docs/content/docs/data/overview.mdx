@@ -17,7 +17,8 @@ for the ORMs, carries a transaction through your services without passing it aro
 
 ## Choosing
 
-- **Raw SQL** with no ORM: [`SqlModule`](/docs/data/sql). It is also the connection the rest of
+- **Raw SQL** with no ORM: [`SqlModule`](/docs/data/sql), with
+  [migrations and seeders](/docs/data/migrations) for its schema. It is also the connection the rest of
   bunavel uses when it needs a database (the outbox, locks, webhooks, workflows, sessions and
   idempotency keys), so most SQL apps register it even when they use an ORM.
 - **A typed query builder** close to SQL: [Drizzle](/docs/data/drizzle). It runs on `Bun.sql` and
@@ -47,8 +48,9 @@ All five follow the same shape, so moving between them is mostly a matter of nam
 - **Field injection.** bunavel uses standard decorators, which have no constructor parameter
   decorators. Inject with `inject(token)` in a field initializer, or with the module's field
   decorator (`@InjectDrizzle()`, `@InjectPrisma()`, `@InjectRepository()`, `@InjectModel()`).
-- **Migrations stay with the tool.** None of these modules runs migrations. Use drizzle-kit, the
-  Prisma CLI, the TypeORM CLI, or plain SQL files.
+- **Migrations stay with the tool.** The ORM modules run no migrations: use drizzle-kit, the Prisma
+  CLI or the TypeORM CLI. An app that writes SQL with `bunavel/sql` versions its schema with
+  [migrations and seeders](/docs/data/migrations) (`bunavel migrate`, `bunavel seed`).
 
 ## Transactions without passing them around
 

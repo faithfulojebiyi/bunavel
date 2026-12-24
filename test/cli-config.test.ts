@@ -211,6 +211,14 @@ describe('validateConfig', () => {
     expect(message).toContain('projects.api.sourceRoot is required');
   });
 
+  test('database folders stay inside the workspace', () => {
+    const message = invalid({ database: { migrations: '../db', seeder: 'x', table: '' } });
+
+    expect(message).toContain('database.migrations must be a path inside the workspace');
+    expect(message).toContain('database.seeder is not a known option (did you mean "seeders"?)');
+    expect(message).toContain('database.table must be a non-empty string');
+  });
+
   test('cross-field checks', () => {
     expect(invalid({ monorepo: true })).toContain('monorepo is true but there is no projects map');
     const projects = { lib: { type: 'library', root: 'libs/lib', sourceRoot: 'libs/lib/src' } };
@@ -230,6 +238,7 @@ describe('validateConfig', () => {
       libraryScope: '@acme',
       generateOptions: { spec: false, flat: true },
       start: { envFile: ['.env.local'] },
+      database: { migrations: 'db/migrations', seeders: 'db/seeders', table: 'schema_log' },
       build: {
         minify: true,
         sourcemap: 'linked',

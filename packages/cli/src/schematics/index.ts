@@ -11,10 +11,12 @@ import { librarySchematic } from './library.schematic';
 import { listenerSchematic } from './listener.schematic';
 import { mailSchematic } from './mail.schematic';
 import { middlewareSchematic } from './middleware.schematic';
+import { migrationSchematic } from './migration.schematic';
 import { moduleSchematic } from './module.schematic';
 import { pipeSchematic } from './pipe.schematic';
 import { processorSchematic } from './processor.schematic';
 import { resourceSchematic } from './resource.schematic';
+import { seederSchematic } from './seeder.schematic';
 import { serviceSchematic } from './service.schematic';
 import { taskSchematic } from './task.schematic';
 
@@ -37,6 +39,8 @@ export const SCHEMATICS: Schematic[] = [
   taskSchematic,
   healthSchematic,
   mailSchematic,
+  migrationSchematic,
+  seederSchematic,
 ];
 
 export function findSchematic(name: string): Schematic | undefined {

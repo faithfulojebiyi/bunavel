@@ -92,6 +92,8 @@ The `package.json` gets these scripts:
 | `build [project]`                   | Bundles an app with `Bun.build`, or compiles a single executable.                     |
 | `repl [entry]`                      | Boots the app without a server and opens a REPL to call its providers.                |
 | `outbox <action>`                   | Creates (`migrate`), checks (`status`) or prints (`sql`) the outbox tables.           |
+| `migrate [action]`                  | Applies, rolls back or lists the migrations of an app on `bunavel/sql`.               |
+| `seed [names...]`                   | Runs the seeders of an app on `bunavel/sql`, with the app booted for its providers.   |
 | `info` (`i`)                        | Prints Bun, OS and bunavel package versions, and the config file in use.              |
 | `completion [shell]`                | Prints or installs the shell completion script.                                       |
 | `help [command]`                    | Shows help for a command (the same as `bunavel <command> --help`).                    |
@@ -210,6 +212,7 @@ Invalid bunavel.config.ts:
 | `generateOptions` | `GenerateOptions`               |          | Defaults for `generate`.                                                                          |
 | `build`           | `BuildConfig`                   |          | Defaults for `build`.                                                                             |
 | `start`           | `StartConfig`                   |          | Defaults for `start`.                                                                             |
+| `database`        | `DatabaseConfig`                |          | Folders and table for `migrate`, `seed` and `generate migration\|seeder`.                         |
 | `$schema`         | `string`                        |          | Accepted and ignored, for editors.                                                                |
 
 The entry file is looked up with the extensions `.ts`, `.tsx`, `.js` and `.mjs`, in that order, unless
@@ -227,6 +230,14 @@ The entry file is looked up with the extensions `.ts`, `.tsx`, `.js` and `.mjs`,
 | Option    | Type       | Description                                                                               |
 | --------- | ---------- | ----------------------------------------------------------------------------------------- |
 | `envFile` | `string[]` | Env files passed to `bun --env-file`, relative to the config. `--env-file` replaces them. |
+
+### `database`
+
+| Option       | Type     | Default                 | Description                                                    |
+| ------------ | -------- | ----------------------- | -------------------------------------------------------------- |
+| `migrations` | `string` | `'database/migrations'` | Migration files, relative to the source root.                  |
+| `seeders`    | `string` | `'database/seeders'`    | Seed files, relative to the source root.                       |
+| `table`      | `string` | `'bunavel_migrations'`  | The table recording applied migrations. `--table` replaces it. |
 
 ### `build`
 

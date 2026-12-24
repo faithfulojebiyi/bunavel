@@ -1,8 +1,10 @@
-import { SQL } from 'bun';
 import { usageHint, UsageError } from '../help/errors';
 import { didYouMean } from '../help/suggest';
 import type { Command, CommandInput } from '../interfaces/command.interface';
+import { databaseUrl } from '../utils/database-url';
 import { c, CliError, log } from '../utils/logger';
+import { openDatabase } from '../utils/open-database';
+import { urlDialect } from '../utils/url-dialect';
 import { COMMAND_HEADERS } from './command.registry';
 
 const ACTIONS = ['migrate', 'status', 'sql'] as const;
@@ -77,7 +79,7 @@ export const outboxCommand: Command = {
     const dialect: Dialect =
       action === 'sql'
         ? ((input.values.dialect as Dialect | undefined) ?? 'postgres')
-        : dialectOf(url!);
+        : urlDialect(url!);
     // Check the table names before touching a database: a bad name is a usage mistake.
     let ddl: string;
 
@@ -98,7 +100,7 @@ export const outboxCommand: Command = {
 
     // status only reads: a mistyped SQLite path must not leave an empty database behind.
     const readOnly = dialect === 'sqlite' && action === 'status';
-    const sql = connect(url!, readOnly);
+    const sql = openDatabase(url!, readOnly);
 
     try {
       if (action === 'migrate') {
@@ -175,43 +177,10 @@ function parseAction({ positionals }: CommandInput): Action {
   return given as Action;
 }
 
-/** --url, else DATABASE_URL. Never printed: it usually holds a password. */
-function databaseUrl(input: CommandInput): string {
-  const url = (input.values.url as string | undefined) ?? process.env.DATABASE_URL;
-
-  if (!url) throw new CliError('No database: pass --url or set DATABASE_URL.');
-
-  return url;
-}
-
-/** The dialect a database URL's scheme names. */
-function dialectOf(url: string): Dialect {
-  const scheme = /^([a-z]+):/i.exec(url)?.[1]?.toLowerCase();
-
-  if (scheme === 'postgres' || scheme === 'postgresql') return 'postgres';
-
-  if (scheme === 'mysql' || scheme === 'mariadb') return 'mysql';
-
-  if (scheme === 'sqlite' || scheme === 'file') return 'sqlite';
-
-  throw new CliError(
-    'Unsupported database URL: use postgres://, mysql://, mariadb:// or sqlite:// (or file:).',
-  );
-}
-
 /** `--table` / `--inbox-table` as given, for the command a message suggests. */
 function tableFlags(tables: { table?: string; inboxTable?: string }): string {
   return (
     (tables.table ? ` --table ${tables.table}` : '') +
     (tables.inboxTable ? ` --inbox-table ${tables.inboxTable}` : '')
   );
-}
-
-/** A Bun SQL client for the URL; `readOnly` opens a SQLite file read-only, never creating it. */
-function connect(url: string, readOnly: boolean): SQL {
-  try {
-    return readOnly ? new SQL(url, { readonly: true }) : new SQL(url);
-  } catch (error) {
-    throw new CliError(`Could not use the database URL: ${(error as Error).message}`);
-  }
 }

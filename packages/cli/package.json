@@ -40,7 +40,8 @@
     "@bunavel/client": "workspace:^",
     "@bunavel/core": "workspace:^",
     "@bunavel/http": "workspace:^",
-    "@bunavel/outbox": "workspace:^"
+    "@bunavel/outbox": "workspace:^",
+    "@bunavel/sql": "workspace:^"
   },
   "peerDependenciesMeta": {
     "@bunavel/client": {
@@ -48,12 +49,16 @@
     },
     "@bunavel/outbox": {
       "optional": true
+    },
+    "@bunavel/sql": {
+      "optional": true
     }
   },
   "devDependencies": {
     "@bunavel/client": "workspace:*",
     "@bunavel/core": "workspace:*",
     "@bunavel/http": "workspace:*",
-    "@bunavel/outbox": "workspace:*"
+    "@bunavel/outbox": "workspace:*",
+    "@bunavel/sql": "workspace:*"
   }
 }

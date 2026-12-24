@@ -7,6 +7,9 @@ export const DEFAULT_OUTDIR = 'dist';
 export const DEFAULT_LIBRARY_SCOPE = '@app';
 export const APPS_DIR = 'apps';
 export const LIBS_DIR = 'libs';
+/** Migration and seed files, under the project's source root (`database` in the config). */
+export const DEFAULT_MIGRATIONS_DIR = 'database/migrations';
+export const DEFAULT_SEEDERS_DIR = 'database/seeders';
 
 /** Extensions tried, in order, for an entry file given without one. */
 export const ENTRY_EXTENSIONS = ['.ts', '.tsx', '.js', '.mjs'] as const;

@@ -58,6 +58,8 @@ describe('__complete', () => {
       'build',
       'repl',
       'outbox',
+      'migrate',
+      'seed',
       'info',
       'completion',
       'help',
@@ -84,10 +86,33 @@ describe('__complete', () => {
     expect(all.values).toContain('controller');
     expect(all.values).not.toContain('co');
     expect(all.directive).toBe(NO_FILES);
-    expect((await complete(['g', 's'])).values).toEqual(['service', 's', 'scheduled']);
+    expect((await complete(['g', 's'])).values).toEqual(['service', 's', 'scheduled', 'seeder']);
+    expect((await complete(['g', 'mi'])).values).toEqual(['middleware', 'mi', 'migration', 'mig']);
     expect((await complete(['g', 'res'])).descriptions.resource).toContain('CRUD');
     // The name after the schematic is free text.
     expect(await complete(['g', 'service', ''])).toMatchObject({ values: [], directive: NO_FILES });
+  });
+
+  test('migrate actions and options; seed options', async () => {
+    expect(await complete(['migrate', ''])).toMatchObject({
+      values: ['up', 'rollback', 'reset', 'status'],
+      directive: NO_FILES,
+    });
+    expect((await complete(['migrate', 'r'])).values).toEqual(['rollback', 'reset']);
+    expect((await complete(['migrate', 'status', '--'])).values).toEqual([
+      '--url',
+      '--step',
+      '--force',
+      '--dir',
+      '--table',
+      '--project',
+      '--env-file',
+      '--config',
+      '--help',
+    ]);
+    expect((await complete(['migrate', '--dir', ''])).directive).toBe(DIRS);
+    expect((await complete(['seed', '--n'])).values).toEqual(['--no-app']);
+    expect((await complete(['seed', '--m'])).values).toEqual(['--module']);
   });
 
   test('options of the current command', async () => {
