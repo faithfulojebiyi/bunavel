@@ -9,6 +9,7 @@
     "inngest",
     "internationalization",
     "mail",
+    "notifications",
     "http-client",
     "file-storage"
   ]

@@ -1,0 +1,605 @@
+---
+title: Notifications
+description: Send one notification over mail, in-app database rows, Slack, webhooks, SMS or your own channels, now or through the queue.
+---
+
+`bunavel/notifications` sends one notification to a recipient over several channels. A notification is
+a class. It says which channels to use for a recipient, and renders a message for each one. Built-in
+channels cover [mail](/docs/application/mail), in-app notifications stored in SQL, Slack, JSON
+webhooks and SMS through Twilio. You can add your own.
+
+Each channel is tried on its own: one that fails doesn't stop the others. Notifications can also be
+delivered in the background through [queues](/docs/application/queues), one job per channel.
+
+## Getting started
+
+Import `NotificationsModule.forRoot()` with the channels your app uses. The module is global.
+
+```ts title="src/app.module.ts"
+import { Module } from 'bunavel';
+import { MailModule, resend } from 'bunavel/mail';
+import { NotificationsModule, databaseChannel, mailChannel } from 'bunavel/notifications';
+
+@Module({
+  imports: [
+    MailModule.forRoot({
+      from: 'Cats <hello@cats.dev>',
+      transport: resend({ apiKey: process.env.RESEND_API_KEY! }),
+    }),
+    NotificationsModule.forRoot({ channels: [mailChannel(), databaseChannel()] }),
+  ],
+})
+export class AppModule {}
+```
+
+Write a notification by extending `Notification`:
+
+```ts title="src/orders/order-shipped.notification.ts"
+import { Notification } from 'bunavel/notifications';
+import type { User } from '../users/user.entity';
+
+export class OrderShipped extends Notification<User> {
+  constructor(private readonly order: { id: string; total: number }) {
+    super();
+  }
+
+  via(user: User) {
+    return user.wantsEmail ? ['mail', 'database'] : ['database'];
+  }
+
+  toMail(user: User) {
+    return {
+      subject: 'Your order shipped',
+      text: `Hi ${user.name}, order ${this.order.id} is on its way.`,
+    };
+  }
+
+  toDatabase() {
+    return { orderId: this.order.id, total: this.order.total };
+  }
+}
+```
+
+Then inject `NotificationService` and send:
+
+```ts title="src/orders/orders.service.ts"
+import { Injectable, inject } from 'bunavel';
+import { NotificationService } from 'bunavel/notifications';
+import { OrderShipped } from './order-shipped.notification';
+
+@Injectable()
+export class OrdersService {
+  private readonly notifications = inject(NotificationService);
+
+  async ship(user: User, order: Order) {
+    await this.notifications.send(user, new OrderShipped(order));
+  }
+}
+```
+
+`send()` takes one recipient or a list. It resolves with one result per recipient.
+
+## Notifications
+
+`via(notifiable)` returns the channel names to use for that recipient. Each channel renders its
+message with a method named after it:
+
+| Channel    | Method         | Returns                                                              |
+| ---------- | -------------- | -------------------------------------------------------------------- |
+| `mail`     | `toMail()`     | A [mail message](/docs/application/mail#messages); `to` is optional. |
+| `database` | `toDatabase()` | A JSON object, stored as the row's data.                             |
+| `slack`    | `toSlack()`    | `{ text, blocks?, threadTs?, extra?, webhookUrl? }`                  |
+| `webhook`  | `toWebhook()`  | `{ data, event?, url?, headers? }`                                   |
+| `sms`      | `toSms()`      | `{ body, to?, from? }`, or just the body.                            |
+| `push`     | `toPush()`     | Whatever your `push` channel takes.                                  |
+
+A custom channel named `push` reads `toPush()`, `in-app` reads `toInApp()`. For custom channels
+without a method of their own, a notification can implement `toChannel(name, notifiable)`. Built-in
+channels read only their own method, never `toChannel()`.
+
+A channel name must give a method of its own: names like `string` (`toString()`) or `channel`
+(`toChannel()`) are refused when the module is set up.
+
+A method that returns `undefined` skips its channel for that recipient.
+
+The notification's `type` is its class name. It is stored in database rows, sent in webhook bodies and
+reported in events. Set `type` when you minify your bundle, or to keep stored rows stable across a
+rename:
+
+```ts
+export class OrderShipped extends Notification<User> {
+  override type = 'order.shipped';
+}
+```
+
+## Recipients
+
+A recipient (a notifiable) is any object. Each channel finds its address in this order:
+
+1. The message itself (`to` in `toMail()`, `webhookUrl` in `toSlack()`...).
+2. The recipient's `routeNotificationFor(channel, notification)`, if it has one.
+3. A property of the recipient, or the channel's default.
+
+| Channel    | Property or default                             |
+| ---------- | ----------------------------------------------- |
+| `mail`     | `email`                                         |
+| `sms`      | `phone`                                         |
+| `database` | `notifiableType` (default `'default'`) and `id` |
+| `slack`    | `slackChannel({ webhookUrl })`                  |
+| `webhook`  | `webhookChannel({ url })`                       |
+
+```ts title="src/users/user.entity.ts"
+export class User {
+  readonly notifiableType = 'user';
+
+  constructor(
+    readonly id: number,
+    readonly email: string,
+    readonly team: Team,
+  ) {}
+
+  routeNotificationFor(channel: string) {
+    if (channel === 'slack') return this.team.slackWebhookUrl;
+  }
+}
+```
+
+<Callout type="warn">
+  Give each model its own `notifiableType`. Without one, every model uses `'default'`, so a user and
+  a team with the same `id` share one inbox in the database channel.
+</Callout>
+
+To notify an address that isn't a model of yours, use `AnonymousNotifiable`:
+
+```ts
+await this.notifications.send(
+  new AnonymousNotifiable({ mail: 'ops@cats.dev', slack: process.env.OPS_SLACK_WEBHOOK }),
+  new DeployFinished(release),
+);
+```
+
+## Results and failures
+
+Every channel is tried, up to `concurrency` at once (default 10 per `send()`). A channel that fails, or a `to<Channel>()` method that throws,
+fails only that channel. `send()` does not reject for these. Check the results instead:
+
+```ts
+const [result] = await this.notifications.send(user, new OrderShipped(order));
+
+if (!result.ok) {
+  for (const c of result.channels.filter((c) => c.status === 'failed'))
+    this.logger.warn(`${c.channel} failed`, c.error);
+}
+```
+
+A result has the notification's `id` (a UUIDv7 shared by its channels), its `type`, the `notifiable`,
+`ok`, and one outcome per channel. Each outcome has a `status`:
+
+| Status    | Meaning                                                  |
+| --------- | -------------------------------------------------------- |
+| `sent`    | Delivered. `response` holds what the channel returned.   |
+| `queued`  | Added to the queue. `jobId` is the job's id.             |
+| `skipped` | The channel's method returned `undefined`.               |
+| `failed`  | Rendering, routing or delivery failed. `error` says why. |
+
+Pass `{ throwOnFailure: true }` to reject with `NotificationFailedError` instead. It is thrown after
+every channel had its try, and its `results` hold every outcome.
+
+`send()` rejects before sending anything when `via()` names a channel that isn't registered, or when a
+queued notification has no queue configured.
+
+Channels report provider errors as `NotificationChannelError`, with `channel`, `status`, `code`,
+`response`, `retryable` and `delivery`. `delivery` is `'unknown'` when the provider may have the
+message anyway (a timeout, a dropped connection, a 5xx).
+
+Each channel attempt has a timeout of 30 seconds (`timeout`). It covers rendering, queueing and
+delivery, and starts when the attempt does, so attempts waiting for a slot don't use it up. Each
+`via()` gets the same timeout. Pass `signal` to cancel deliveries in flight. Attempts still waiting for
+a slot when it aborts never start: they fail with `NotificationNotStartedError`, and nothing is sent
+for them.
+
+## Events
+
+Every channel outcome is reported as an event:
+
+| Type     | When                                                             |
+| -------- | ---------------------------------------------------------------- |
+| `sent`   | A channel delivered. Has `response`, `attempt` and `durationMs`. |
+| `queued` | A channel's message was added to the queue. Has `jobId`.         |
+| `failed` | A channel failed. Has `error`, `attempt` and `willRetry`.        |
+
+Events go to the `onEvent` option, to `NotificationEvents.on()` listeners, to the
+`node:diagnostics_channel` channel `bunavel:notifications:<type>`, and to
+[`bunavel/events`](/docs/application/events) as `notifications.<type>` when `EventsModule` is
+registered.
+
+```ts
+@OnEvent('notifications.failed')
+onFailed(event: NotificationFailedEvent) {
+  if (!event.willRetry) this.alerts.page(`${event.channel} failed for ${event.notification}`);
+}
+```
+
+A listener that throws is logged. It never fails the send.
+
+## Mail
+
+`mailChannel()` sends `toMail()` through the app's `Mailer`, so `MailModule.forRoot()` must be
+registered. You get the mailer's validation, templates, retries and fallback.
+
+```ts
+toMail(user: User) {
+  return {
+    subject: 'Your order shipped',
+    react: template(OrderShippedEmail, { name: user.name, order: this.order }),
+  };
+}
+```
+
+Each notification sends with the idempotency key `notification-<id>`, so a queued retry is not
+delivered twice by providers that deduplicate (Resend). Pass `mailChannel({ mailer })` to use another
+`Mailer`.
+
+Queued mail holds its attachments in the job, up to 1 MiB in all (`maxAttachmentBytes`). A bigger
+one fails the channel when you send. Store large files and link to them.
+
+## Database
+
+`databaseChannel()` stores in-app notifications in a SQL table with `Bun.sql`, on Postgres, MySQL or
+SQLite. It uses the `SqlModule` connection (`connection` names one), else Bun's default `sql`. Pass
+`sql` to give a client directly.
+
+Each row holds the notification's `id`, `type`, the recipient's `notifiableType` and `id`, the data
+from `toDatabase()`, `read_at` and `created_at`. `created_at` is when you called `send()`, also for a
+queued notification a worker stores later. The type, `notifiableType` and `id` are at most 191
+characters.
+
+Read them with `DatabaseNotifications`:
+
+```ts title="src/notifications/inbox.controller.ts"
+@Controller('notifications')
+export class InboxController {
+  private readonly inbox = inject(DatabaseNotifications);
+
+  @Get()
+  list(@CurrentUser() user: User, @Query('before') before?: string) {
+    return this.inbox.list(user, { limit: 20, before });
+  }
+
+  @Get('unread-count')
+  unread(@CurrentUser() user: User) {
+    return this.inbox.unreadCount(user);
+  }
+
+  @Post('read')
+  read(@CurrentUser() user: User, @Body() body: { ids: string[] }) {
+    return this.inbox.markRead(user, body.ids);
+  }
+}
+```
+
+| Method                           | Does                                                    |
+| -------------------------------- | ------------------------------------------------------- |
+| `list(n, options)`               | Newest first. `unread`, `limit` (default 50), `before`. |
+| `get(n, id)`                     | One notification, or `undefined`.                       |
+| `unreadCount(n)`                 | How many are unread.                                    |
+| `markRead(n, ids)`               | Mark some read.                                         |
+| `markAllRead(n)`                 | Mark all read.                                          |
+| `markUnread(n, ids)`             | Mark some unread again.                                 |
+| `delete(n, ids)`, `deleteAll(n)` | Delete some, or all.                                    |
+
+Every method only sees the given recipient's rows. Ids are UUIDv7, so they sort by time: pass the last
+id of a page as `before` to get the next one.
+
+### The table
+
+The table is `bunavel_notifications`, and applied schema versions go in
+`bunavel_notifications_migrations`. Set `table` to rename both (`schema.name` works on Postgres).
+
+Outside production, the channel creates the table at boot. In production (`NODE_ENV=production`) it
+only checks that the table is there, and fails at boot when it isn't. Apply the DDL with your own
+migrations:
+
+```ts
+import { notificationsSchemaSql } from 'bunavel/notifications';
+
+await Bun.write('migrations/0009_notifications.sql', notificationsSchemaSql('postgres'));
+```
+
+Set `migrate: true` or `false` to choose yourself.
+
+## Slack
+
+`slackChannel()` posts `toSlack()` to a Slack [incoming webhook](https://docs.slack.dev/messaging/sending-messages-using-incoming-webhooks).
+
+```ts
+NotificationsModule.forRoot({
+  channels: [slackChannel({ webhookUrl: process.env.SLACK_WEBHOOK_URL })],
+});
+
+toSlack() {
+  return {
+    text: `Order ${this.order.id} shipped`,
+    blocks: [{ type: 'section', text: { type: 'mrkdwn', text: `*Shipped* ${this.order.id}` } }],
+  };
+}
+```
+
+`text` is required: Slack uses it as the notification's fallback. `threadTs` replies in a thread, and
+`extra` merges other fields into the payload. Slack's error strings, such as `invalid_payload`, become
+the error's `code`. Webhook URLs follow the [destination rules](#destinations).
+
+## Webhooks
+
+`webhookChannel()` posts `toWebhook()` as JSON:
+
+```json
+{ "id": "0193...", "type": "order.shipped", "timestamp": "2026-12-24T10:00:00.000Z", "data": { ... } }
+```
+
+`type` is the notification's type unless the message sets `event`. With a `secret`, requests are
+signed the [Standard Webhooks](https://www.standardwebhooks.com/) way, with `webhook-id`,
+`webhook-timestamp` and `webhook-signature` headers. [`bunavel/webhooks`](/docs/http/webhooks/receiving)
+verifies them with `scheme: 'standard'`.
+
+```ts
+webhookChannel({ url: 'https://partner.dev/hooks', secret: process.env.PARTNER_SECRET });
+```
+
+The secret is a `whsec_` secret. Make one with `generateSecret()` from `bunavel/webhooks`, and share it
+with the receiver.
+
+`secret` can also be a function of the URL, for one secret per recipient. `webhookChannel({ headers })`
+are sent with every request. Both are read at send time, so they never go into queued jobs. The
+`headers` a `toWebhook()` returns are part of the message, so a queued job stores them: put no
+credentials there.
+
+URLs follow the [destination rules](#destinations).
+
+### Destinations
+
+The Slack and webhook channels send to URLs that come from messages, recipients and options, so they
+use the same rules as [`bunavel/webhooks`](/docs/http/webhooks/security):
+
+- Only `https://` URLs, without credentials.
+- The host must resolve to public addresses. Loopback, private, link-local and unique-local
+  addresses are refused, and so is `localhost`.
+- Cloud metadata addresses (`169.254.169.254` and the like) are always refused.
+- The host is resolved again at every send, and the request goes to the checked address, so DNS that
+  changes in between can't redirect it. Redirects are not followed, and proxies are bypassed.
+
+A refused URL fails the channel without retries. For a trusted internal endpoint, or a local server in
+tests, opt out on the channel:
+
+```ts
+webhookChannel({ url: 'http://audit.internal/hooks', allowHttp: true, allowPrivateNetworks: true });
+slackChannel({ webhookUrl, allowedAddresses: ['10.1.2.0/24'] });
+```
+
+`allowedAddresses` allows some private ranges only. Metadata addresses stay blocked whatever you set.
+
+## SMS
+
+`smsChannel()` sends `toSms()` through a provider. Twilio is built in:
+
+```ts
+NotificationsModule.forRoot({
+  channels: [
+    smsChannel({
+      provider: twilio({
+        accountSid: process.env.TWILIO_ACCOUNT_SID!,
+        authToken: process.env.TWILIO_AUTH_TOKEN!,
+        from: '+15551234567',
+      }),
+    }),
+  ],
+});
+```
+
+`twilio()` also takes `messagingServiceSid` instead of `from` (not both), and `apiKeySid` to
+authenticate with an API key. A message that sets its own `from` is sent from that number. The
+result's `id` is the message SID.
+
+Another provider is an object with a `name` and a `send()`:
+
+```ts
+const vonage: SmsProvider = {
+  name: 'vonage',
+  async send({ to, body, from }, { signal }) {
+    const res = await fetch('https://rest.nexmo.com/sms/json', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ api_key, api_secret, to, from: from ?? 'Cats', text: body }),
+      signal,
+    });
+
+    if (!res.ok)
+      throw new NotificationChannelError('sms', `HTTP ${res.status}`, { status: res.status });
+
+    return { response: await res.json() };
+  },
+};
+```
+
+## Queued notifications
+
+To deliver in the background, set `queue` in the module. It needs `QueueModule.forRoot()` from
+[`bunavel/queue`](/docs/application/queues).
+
+```ts
+@Module({
+  imports: [
+    QueueModule.forRoot({ connection: process.env.REDIS_URL }),
+    NotificationsModule.forRoot({ channels: [mailChannel(), slackChannel()], queue: {} }),
+  ],
+})
+export class AppModule {}
+```
+
+Then opt in per notification, or per send:
+
+```ts
+export class WeeklyDigest extends Notification<User> {
+  override queue = true; // or job options: { delay: 60_000, priority: 2 }
+}
+
+await this.notifications.send(users, new OrderShipped(order), { queue: true });
+```
+
+Each channel's message is rendered when you call `send()`, then added as one job per channel. A worker
+delivers it. Mail is rendered to its final html and text first. A channel that fails retries on its own,
+so the others are not delivered twice. A failure that won't change (a 4xx, no address) fails the job at
+once.
+
+Jobs default to 5 attempts with exponential backoff from 30 seconds. Change it with
+`queue.defaultJobOptions`. The queue is named `notifications` unless you set `queue.name`.
+
+A `jobId` in the notification's `queue` deduplicates its jobs. Each job gets its own id,
+`<jobId>-<channel>-<notifiableType>-<id>` (the type is `default` when the notifiable names none).
+Each part is URL-encoded, with `-` as `%2D`, so two recipients never share an id.
+Sending again with the same `jobId` adds no new jobs while BullMQ still has the old ones. Every
+notifiable needs an `id` for this: `send()` refuses a `jobId` with one that has none, such as an
+`AnonymousNotifiable`, before anything is queued.
+
+### Delivery guarantees
+
+A failed attempt is retried when the message surely wasn't delivered: the provider refused it with a
+429, or the connection was refused. When the outcome is unknown (a timeout, an abort, a dropped
+connection, any 5xx, since a gateway may answer 503 after the provider took the request), the message
+may have arrived. Then it is retried only where a duplicate is
+harmless:
+
+| Channel    | After an unknown outcome                                                         |
+| ---------- | -------------------------------------------------------------------------------- |
+| `mail`     | Retried when every transport deduplicates by idempotency key (Resend), else not. |
+| `database` | Retried. The row is keyed by the notification's id, so it is stored once.        |
+| `webhook`  | Retried. `webhook-id` stays the same, so receivers drop the duplicate.           |
+| `slack`    | Not retried: Slack can't deduplicate. At most once.                              |
+| `sms`      | Not retried: Twilio has no idempotency key. At most once.                        |
+| custom     | Retried only when the channel sets `idempotent: true`.                           |
+
+Mail retries are spread over minutes by default, well inside Resend's 24-hour idempotency window.
+
+Queued jobs hold the rendered message and its destination, such as an email address or a Slack webhook
+URL. Treat your Redis as holding that data.
+
+## Custom channels
+
+A channel is an object with a `name` and a `send()`:
+
+```ts title="src/notifications/push.channel.ts"
+import { NotificationChannelError, type NotificationChannel } from 'bunavel/notifications';
+
+export interface PushMessage {
+  token: string;
+  title: string;
+}
+
+export const pushChannel: NotificationChannel<PushMessage> = {
+  name: 'push',
+  async send(message, { signal }) {
+    const res = await fetch('https://push.cats.dev/send', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(message),
+      signal,
+    });
+
+    if (!res.ok)
+      throw new NotificationChannelError('push', `HTTP ${res.status}`, {
+        status: res.status,
+        retryable: res.status >= 500,
+        delivery: res.status >= 500 ? 'unknown' : 'not_sent',
+      });
+
+    return res.json();
+  },
+};
+```
+
+Register it with the others, list `'push'` in `via()`, and render it in `toPush()`.
+
+A channel can also implement:
+
+| Member                         | Does                                                                           |
+| ------------------------------ | ------------------------------------------------------------------------------ |
+| `build()`                      | Builds the message from the notification and recipient, instead of `toPush()`. |
+| `bind(resolve)`                | Returns the channel to use in this app, with providers: `resolve(PushClient)`. |
+| `serialize()`, `deserialize()` | Turns the message into JSON for a queued job, and back.                        |
+| `idempotent`                   | `true` when a duplicate is harmless, so unknown outcomes are retried.          |
+| `retryable(error)`             | Whether a queued job that failed with `error` is worth another attempt.        |
+| `init()`, `close()`            | Runs at boot and on shutdown.                                                  |
+
+Without `retryable()`, a queued job is retried when the error is a `NotificationChannelError` that is
+`retryable` with `delivery: 'not_sent'` (the default). Any other error, a timeout included, is
+retried only on an `idempotent` channel. Throw `NotificationChannelError` with `retryable: false` for a
+refusal that won't change, and with `delivery: 'unknown'` when the request may have gone through.
+
+## Testing
+
+`testChannel(name)` records every message instead of delivering it. Register it under the name of the
+channel it replaces:
+
+```ts title="src/orders/orders.service.spec.ts"
+import { NotificationsModule, testChannel } from 'bunavel/notifications';
+import { Test } from 'bunavel/testing';
+
+const mail = testChannel('mail');
+
+@Module({
+  imports: [NotificationsModule.forRoot({ channels: [mail] })],
+  providers: [OrdersService],
+})
+class TestModule {}
+
+const app = await Test.createTestingModule(TestModule).compile();
+
+await app.get(OrdersService).ship(user, order);
+expect(mail.last?.message).toMatchObject({ subject: 'Your order shipped' });
+```
+
+`failNext(error)` makes the next delivery fail, to test how your code handles it.
+
+To replace the whole service, use `NotificationFake`. It runs `via()`, renders each message, and
+records it:
+
+```ts
+const fake = new NotificationFake();
+const app = await Test.createTestingModule(AppModule)
+  .overrideProvider(NotificationService)
+  .useValue(fake.asService())
+  .compile();
+
+await app.get(OrdersService).ship(user, order);
+expect(fake.sentOf(OrderShipped)).toHaveLength(1);
+expect(fake.sentTo(user)[0]?.messages.mail).toMatchObject({ subject: 'Your order shipped' });
+```
+
+## Async configuration
+
+`forRootAsync()` builds the options from a factory. `queue` stays beside the factory: the queue is
+registered before the factory runs.
+
+```ts
+NotificationsModule.forRootAsync({
+  inject: [ConfigService],
+  useFactory: (config: ConfigService) => ({
+    channels: [slackChannel({ webhookUrl: config.get('SLACK_WEBHOOK_URL') })],
+  }),
+  queue: {},
+});
+```
+
+## Options
+
+| Option        | Default     | Description                                    |
+| ------------- | ----------- | ---------------------------------------------- |
+| `channels`    | (required)  | The channels, each with a unique name.         |
+| `timeout`     | `30_000`    | Per channel and attempt, in ms.                |
+| `concurrency` | `10`        | Steps one `send()` runs at once.               |
+| `queue`       | off         | `{}` or `true` to enable queued notifications. |
+| `onEvent`     |             | Called for every event.                        |
+| `logger`      | the console | `{ debug, warn, error }`.                      |
+
+`queue` takes `name` (default `'notifications'`), `configKey`, `defaultJobOptions` and `processor`
+(BullMQ worker options such as `concurrency`).

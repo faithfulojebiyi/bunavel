@@ -36,6 +36,22 @@ minor release may include breaking changes.
   `bunavel g migration <name>` writes a timestamped migration and `bunavel g seeder <name>` a seed
   file. The folders and table are set under `database` in the config. The same runs from code with
   `new Migrator(sql, { directory }).up()` and `runSeeders()`. Postgres, MySQL/MariaDB and SQLite.
+- **Notifications: `bunavel/notifications`.** A `Notification` class picks its channels per recipient
+  in `via()` and renders each in a `to<Channel>()` method; `NotificationService.send(users, n)`
+  delivers it over every channel at once. Built-in channels: mail through `bunavel/mail`, in-app rows
+  on `Bun.sql` (Postgres, MySQL, SQLite) read with `DatabaseNotifications` (list, unread count, mark
+  read, delete), Slack incoming webhooks, JSON webhooks signed the Standard Webhooks way, and SMS
+  through Twilio or your own `SmsProvider`. A custom channel is an object with a `name` and a
+  `send()`. One channel failing doesn't stop the others: `send()` resolves with each channel's
+  outcome, and `sent`, `queued` and `failed` events go to `onEvent`, `node:diagnostics_channel` and
+  `bunavel/events`. A notification with `queue` (or `send(..., { queue: true })`) is rendered at once
+  and delivered by `bunavel/queue` workers, one job per channel, so a retry never repeats a channel
+  that worked; a job whose outcome is unknown (a timeout, a 5xx) is retried only on channels where a
+  duplicate is harmless (database, webhooks, mail through idempotent transports), so Slack and SMS
+  are at most once. The Slack and webhook channels send only to https URLs on public addresses,
+  checked again at every send, unless a channel opts out for trusted internal endpoints. The database
+  table migrates outside production; `notificationsSchemaSql()` prints its DDL. `testChannel()` and
+  `NotificationFake` record instead of delivering.
 
 ### Changed
 

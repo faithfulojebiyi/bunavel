@@ -29,7 +29,9 @@
   ],
   "exports": {
     ".": "./src/index.ts",
-    "./testing": "./src/testing.ts"
+    "./testing": "./src/testing.ts",
+    "./signing": "./src/signing.ts",
+    "./security": "./src/security.ts"
   },
   "engines": {
     "bun": ">=1.5.0"

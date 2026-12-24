@@ -1,6 +1,6 @@
 // Internal: the pieces bunavel's SQL-backed stores (outbox, workflows, webhooks, session,
-// idempotency, locks) and the app migrations of bunavel/sql/migrations share on Bun.sql. Not a
-// bunavel/* entry.
+// idempotency, locks, notifications) and the app migrations of bunavel/sql/migrations share on
+// Bun.sql. Not a bunavel/* entry.
 export { IDENTIFIER, SQL_DIALECTS } from './store-kit.constants';
 export type { SqlDialectName } from './store-kit.types';
 export type {

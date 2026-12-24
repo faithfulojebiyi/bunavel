@@ -94,6 +94,7 @@
         "@bunavel/mail": "workspace:*",
         "@bunavel/microservices": "workspace:*",
         "@bunavel/mongoose": "workspace:*",
+        "@bunavel/notifications": "workspace:*",
         "@bunavel/openapi": "workspace:*",
         "@bunavel/outbox": "workspace:*",
         "@bunavel/prisma": "workspace:*",
@@ -434,6 +435,32 @@
       },
       "optionalPeers": [
         "mongoose",
+      ],
+    },
+    "packages/notifications": {
+      "name": "@bunavel/notifications",
+      "version": "0.2.1",
+      "devDependencies": {
+        "@bunavel/core": "workspace:*",
+        "@bunavel/events": "workspace:*",
+        "@bunavel/mail": "workspace:*",
+        "@bunavel/queue": "workspace:*",
+        "@bunavel/sql": "workspace:*",
+        "@bunavel/store-kit": "workspace:*",
+        "@bunavel/webhooks": "workspace:*",
+      },
+      "peerDependencies": {
+        "@bunavel/core": "workspace:^",
+        "@bunavel/events": "workspace:^",
+        "@bunavel/mail": "workspace:^",
+        "@bunavel/queue": "workspace:^",
+        "@bunavel/sql": "workspace:^",
+        "@bunavel/store-kit": "workspace:^",
+        "@bunavel/webhooks": "workspace:^",
+      },
+      "optionalPeers": [
+        "@bunavel/events",
+        "@bunavel/queue",
       ],
     },
     "packages/openapi": {
@@ -783,6 +810,8 @@
     "@bunavel/microservices": ["@bunavel/microservices@workspace:packages/microservices"],
 
     "@bunavel/mongoose": ["@bunavel/mongoose@workspace:packages/mongoose"],
+
+    "@bunavel/notifications": ["@bunavel/notifications@workspace:packages/notifications"],
 
     "@bunavel/openapi": ["@bunavel/openapi@workspace:packages/openapi"],
 

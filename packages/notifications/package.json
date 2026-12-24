@@ -1,0 +1,64 @@
+{
+  "name": "@bunavel/notifications",
+  "version": "0.2.1",
+  "private": true,
+  "description": "Notifications for bunavel: one notification class sent over mail, in-app database rows, Slack, webhooks, SMS (Twilio) or your own channels, with per-channel failure isolation, events and queued delivery.",
+  "keywords": [
+    "bun",
+    "bunavel",
+    "notifications",
+    "mail",
+    "slack",
+    "sms",
+    "twilio",
+    "webhooks"
+  ],
+  "homepage": "https://github.com/faithfulojebiyi/bunavel#readme",
+  "bugs": {
+    "url": "https://github.com/faithfulojebiyi/bunavel/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/faithfulojebiyi/bunavel.git",
+    "directory": "packages/notifications"
+  },
+  "license": "MIT",
+  "type": "module",
+  "files": [
+    "src",
+    "README.md",
+    "LICENSE"
+  ],
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "engines": {
+    "bun": ">=1.5.0"
+  },
+  "devDependencies": {
+    "@bunavel/core": "workspace:*",
+    "@bunavel/events": "workspace:*",
+    "@bunavel/mail": "workspace:*",
+    "@bunavel/queue": "workspace:*",
+    "@bunavel/sql": "workspace:*",
+    "@bunavel/store-kit": "workspace:*",
+    "@bunavel/webhooks": "workspace:*"
+  },
+  "peerDependencies": {
+    "@bunavel/core": "workspace:^",
+    "@bunavel/events": "workspace:^",
+    "@bunavel/mail": "workspace:^",
+    "@bunavel/queue": "workspace:^",
+    "@bunavel/sql": "workspace:^",
+    "@bunavel/store-kit": "workspace:^",
+    "@bunavel/webhooks": "workspace:^"
+  },
+  "peerDependenciesMeta": {
+    "@bunavel/events": {
+      "optional": true
+    },
+    "@bunavel/queue": {
+      "optional": true
+    }
+  }
+}
