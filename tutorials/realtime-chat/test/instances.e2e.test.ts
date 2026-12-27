@@ -4,6 +4,9 @@ import type { PresenceService } from '../src/chat/presence.service';
 import { REDIS_URL, connect, connectAs, startInstance, useTestRedis } from './support';
 
 type Instance = { app: TestingModule; base: URL; presence: PresenceService };
+type User = { id: string; name: string };
+
+const byName = (x: User, y: User) => x.name.localeCompare(y.name);
 
 // Instances of the app on one Redis, as behind a load balancer.
 describe.skipIf(!REDIS_URL)('several instances (TEST_REDIS_URL)', () => {
@@ -55,9 +58,10 @@ describe.skipIf(!REDIS_URL)('several instances (TEST_REDIS_URL)', () => {
     expect((await watcher.ws.next('presence')).data).toMatchObject({ online: true });
 
     // Her second connection, on the other instance: already online, so no new announcement.
-    const joined = (await second.request('join', { room: 'twice' })) as { online: unknown[] };
+    const joined = (await second.request('join', { room: 'twice' })) as { online: User[] };
 
-    expect(joined.online).toEqual([watcher.user, carol.user]);
+    // By name: presence is ordered by expiry time, and two joins in the same millisecond tie.
+    expect(joined.online.toSorted(byName)).toEqual([carol.user, watcher.user]);
 
     await carol.ws.close();
     // Still online through the other instance: no offline announcement yet.

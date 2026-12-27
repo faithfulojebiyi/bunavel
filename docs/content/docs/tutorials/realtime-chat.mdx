@@ -1319,6 +1319,10 @@ her first connection announces her, her second doesn't, and she goes offline onl
 closes:
 
 ```ts title="test/instances.e2e.test.ts (excerpt)"
+type User = { id: string; name: string };
+
+const byName = (x: User, y: User) => x.name.localeCompare(y.name);
+
 test('a user connected twice goes offline only when the last connection leaves', async () => {
   const carol = await connectAs(a.app, a.base, 'carol');
   const watcher = await connectAs(a.app, a.base, 'watcher');
@@ -1329,9 +1333,10 @@ test('a user connected twice goes offline only when the last connection leaves',
   expect((await watcher.ws.next('presence')).data).toMatchObject({ online: true });
 
   // Her second connection, on the other instance: already online, so no new announcement.
-  const joined = (await second.request('join', { room: 'twice' })) as { online: unknown[] };
+  const joined = (await second.request('join', { room: 'twice' })) as { online: User[] };
 
-  expect(joined.online).toEqual([watcher.user, carol.user]);
+  // By name: presence is ordered by expiry time, and two joins in the same millisecond tie.
+  expect(joined.online.toSorted(byName)).toEqual([carol.user, watcher.user]);
 
   await carol.ws.close();
   // Still online through the other instance: no offline announcement yet.

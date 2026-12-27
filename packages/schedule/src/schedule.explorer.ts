@@ -1,6 +1,6 @@
 import { DiscoveryService, inject, type InstanceWrapper, Scope } from '@bunavel/core';
 import { getScheduled } from './decorators/scheduled.decorator';
-import { SCHEDULED } from './schedule.constants';
+import { ADD_DECLARED_TIMEOUT, SCHEDULED } from './schedule.constants';
 import { SchedulerRegistry } from './scheduler.registry';
 
 /** Why a class holding a job has no single instance, for the boot error. */
@@ -65,7 +65,7 @@ export class ScheduleExplorer {
             ? this.registry.addCron(name, def.expression, fn, { timeZone: def.options.timeZone })
             : def.kind === 'interval'
               ? this.registry.addInterval(name, def.ms, fn)
-              : this.registry.addDeclaredTimeout(name, def.ms, fn);
+              : this.addDeclaredTimeout(name, def.ms, fn);
 
         jobs.push({
           job,
@@ -83,5 +83,15 @@ export class ScheduleExplorer {
 
       if (runOnInit) void job.run();
     }
+  }
+
+  private addDeclaredTimeout(name: string, ms: number, fn: () => unknown) {
+    const registry = this.registry as Partial<Pick<SchedulerRegistry, typeof ADD_DECLARED_TIMEOUT>>;
+
+    // A replacement registry that doesn't extend SchedulerRegistry (a test's stand-in) has no
+    // symbol method: its @Timeout() jobs then leave it once run, as addTimeout() jobs do.
+    return typeof registry[ADD_DECLARED_TIMEOUT] === 'function'
+      ? registry[ADD_DECLARED_TIMEOUT](name, ms, fn)
+      : this.registry.addTimeout(name, ms, fn);
   }
 }

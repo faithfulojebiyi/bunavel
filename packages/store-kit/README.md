@@ -4,8 +4,8 @@
 > `bunavel/*` entry: apps never import it.
 
 The pieces bunavel's SQL-backed stores share on `Bun.sql` (Postgres, MySQL/MariaDB, SQLite): the
-outbox, workflows, webhooks, session, idempotency and locks stores build on it, and so do the
-app migrations of `bunavel/sql/migrations`.
+outbox, workflows, webhooks, session, idempotency, locks and notifications stores build on it, and
+so do the app migrations of `bunavel/sql/migrations`.
 
 - **Dialects**: `detectDialect()`, `adapterOf()`, `isSqlDialect()`.
 - **Names**: `splitTableName()`, `quoteIdentifier()`, `prefixedTable()`, `siblingTable()`.

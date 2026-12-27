@@ -158,6 +158,12 @@ complete while the database and other connections they use are still open. The w
 `shutdownTimeout` (10 seconds by default); past it, a warning names the jobs still running and shutdown
 continues.
 
+Once the scheduler's shutdown step begins (`beforeApplicationShutdown`, after every
+`onModuleDestroy()` hook has run), `start()` no longer starts a job: it leaves it stopped and logs a
+warning, so a run that schedules another job doesn't keep the process alive after the app closes. A
+timeout added then is dropped from the registry, and a request served during the wait that schedules
+one gets a job that never runs. `run()` still runs a job by hand.
+
 ## Requirements for job classes
 
 A job needs one long-lived instance to call, so it must be on a singleton class. A decorated method on a
@@ -291,8 +297,9 @@ pause() {
 }
 ```
 
-`delete(name)` stops a job and removes it, so its name can be used again. `stopAll()` stops every job
-without removing them.
+`delete(name)` stops a job and removes it, so its name can be used again. Calling `start()` on the
+deleted job registers it again, and throws if another job has taken the name. `stopAll()` stops every
+job without removing them.
 
 ## Apps without HTTP
 

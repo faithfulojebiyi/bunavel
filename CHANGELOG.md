@@ -66,6 +66,13 @@ minor release may include breaking changes.
 
 ### Fixed
 
+- **`start()` no longer starts a scheduled job once the scheduler shuts down.** A job that a
+  running callback started, while shutdown waited or after `shutdownTimeout` ran out, used to keep
+  its timer, and with it the process, alive after the app closed. `start()` now leaves it stopped
+  and logs a warning; a timeout added then is dropped from the registry.
+- **A deleted scheduled job that is started again registers again.** `start()` on a cron or interval
+  job removed with `delete()` ran it outside the registry, so `stopAll()` and shutdown never stopped
+  it. It now registers again, as a timeout already did, and throws if another job has the name.
 - **A finished `addTimeout()` job leaves `SchedulerRegistry`.** Each one stayed in `list()` for the
   life of the app, and adding its name again threw `already exists`. The job is now removed once it
   has fired and its callback has settled; the returned `ScheduledJob` keeps `lastRun` and

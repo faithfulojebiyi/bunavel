@@ -1,8 +1,9 @@
 import { type Instrumentation, observe, runDetached, runOutsideCall } from '@bunavel/core/internal';
 import type { CronJob } from 'bun';
+import type { JobLifecycle } from './interfaces/job-lifecycle.interface';
 import type { ScheduleLogger } from './interfaces/schedule-logger.interface';
 import { MAX_TIMER_MS } from './schedule.constants';
-import type { JobKind, JobLifecycle } from './schedule.types';
+import type { JobKind } from './schedule.types';
 
 export class ScheduledJob {
   running = false;
@@ -101,7 +102,7 @@ export class ScheduledJob {
         this.running = false;
         this.current = undefined;
 
-        if (this.fired) this.lifecycle?.finished(this);
+        this.lifecycle?.finished?.(this, this.fired);
       }
     })();
 
@@ -114,9 +115,7 @@ export class ScheduledJob {
   }
 
   start(): this {
-    if (this.active) return this;
-
-    this.lifecycle?.starting(this);
+    if (this.active || this.lifecycle?.starting(this) === false) return this;
 
     // Timers keep the async context they were made in: one started in a request would hold
     // its Context (and see its call, observed call included) for as long as the job lives.

@@ -5,5 +5,6 @@ export interface CronOptions {
   timeZone?: string;
   /** Also run once immediately when the scheduler starts. */
   runOnInit?: boolean;
+  /** `false` registers the job without starting it; start it with `SchedulerRegistry.get(name).start()`. Default `true`. */
   enabled?: boolean;
 }

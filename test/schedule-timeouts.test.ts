@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { Bunavel, Module } from 'bunavel';
+import { ADD_DECLARED_TIMEOUT } from '../packages/schedule/src/schedule.constants';
 import {
   ScheduleModule,
   SchedulerRegistry,
@@ -7,6 +8,7 @@ import {
   type ScheduleLogger,
   type ScheduledJob,
 } from 'bunavel/schedule';
+import { Test } from 'bunavel/testing';
 
 const silent: ScheduleLogger = { warn: () => {}, error: () => {} };
 
@@ -275,6 +277,102 @@ describe('shutdown', () => {
     await Bun.sleep(15);
     expect(job.runs).toBe(1);
   });
+
+  test('a job started after the wait times out never starts', async () => {
+    const registry = createRegistry();
+    const { fn, started, release } = gate();
+    let late: ScheduledJob | undefined;
+
+    registry.shutdownTimeout = 5;
+    registry
+      .addTimeout('slow', 1, async () => {
+        await fn();
+        late = registry.addInterval('late', 1, () => {}).start();
+      })
+      .start();
+    await started;
+    await registry.beforeApplicationShutdown();
+    release();
+    await registry.get('slow').idle();
+    expect(late?.active).toBe(false);
+    await Bun.sleep(10);
+    expect(late?.runs).toBe(0);
+  });
+
+  test.each(['cron', 'interval', 'declared timeout'])(
+    'stops a deleted %s job that was started again',
+    async (kind) => {
+      const registry = createRegistry();
+      const job =
+        kind === 'cron'
+          ? registry.addCron('job', '* * * * *', () => {})
+          : kind === 'interval'
+            ? registry.addInterval('job', 1, () => {})
+            : registry[ADD_DECLARED_TIMEOUT]('job', 1000, () => {});
+
+      job.start();
+      registry.delete('job');
+      job.start();
+      expect(registry.get('job')).toBe(job);
+      await registry.beforeApplicationShutdown();
+      expect(job.active).toBe(false);
+    },
+  );
+
+  test('a one-off that restarts itself after shutdown stays registered until its run settles', async () => {
+    const registry = createRegistry();
+    const { fn, started, release } = gate();
+    let registeredAfterRestart: boolean | undefined;
+    const job: ScheduledJob = registry.addTimeout('self', 1, async () => {
+      await fn();
+      job.start();
+      registeredAfterRestart = registry.has('self');
+    });
+
+    job.start();
+    await started;
+    const closing = registry.beforeApplicationShutdown();
+
+    release();
+    await closing;
+    expect(registeredAfterRestart).toBe(true);
+    expect(registry.has('self')).toBe(false);
+    expect(job.active).toBe(false);
+  });
+
+  test('a one-off run by hand after shutdown that calls start() leaves the registry', async () => {
+    const registry = createRegistry();
+
+    await registry.beforeApplicationShutdown();
+    const job: ScheduledJob = registry.addTimeout('late', 5, () => void job.start());
+
+    await job.run();
+    expect(registry.has('late')).toBe(false);
+  });
+
+  test('after shutdown, start() leaves every kind of job stopped and warns', async () => {
+    const registry = createRegistry();
+    const warnings: string[] = [];
+
+    registry.logger = { warn: (m) => warnings.push(m), error: () => {} };
+    await registry.beforeApplicationShutdown();
+    const jobs = [
+      registry.addCron('cron', '* * * * *', () => {}),
+      registry.addInterval('interval', 1, () => {}),
+      registry.addTimeout('timeout', 1, () => {}),
+    ];
+
+    for (const job of jobs) expect(job.start().active).toBe(false);
+
+    expect(registry.has('timeout')).toBe(false);
+    expect(registry.has('interval')).toBe(true);
+
+    expect(warnings).toEqual([
+      '"cron" was not started: the app is shutting down',
+      '"interval" was not started: the app is shutting down',
+      '"timeout" was not started: the app is shutting down',
+    ]);
+  });
 });
 
 test('a @Timeout() job stays registered after it has run', async () => {
@@ -297,5 +395,40 @@ test('a @Timeout() job stays registered after it has run', async () => {
     expect(registry.list()).toEqual([job]);
   } finally {
     await app.close();
+  }
+});
+
+test('a stand-in SchedulerRegistry without the internal method still boots a @Timeout() job', async () => {
+  const added: string[] = [];
+  const real = createRegistry();
+  const fake = {
+    addCron: real.addCron.bind(real),
+    addInterval: real.addInterval.bind(real),
+    addTimeout: (name: string, ms: number, fn: () => unknown) => {
+      added.push(name);
+
+      return real.addTimeout(name, ms, fn);
+    },
+  };
+
+  class Warmer {
+    @Timeout(1000, { name: 'warm' })
+    warm() {}
+  }
+  @Module({ imports: [ScheduleModule.forRoot()], providers: [Warmer] })
+  class M {}
+
+  const app = await Test.createTestingModule(M)
+    .overrideProvider(SchedulerRegistry)
+    .useValue(fake as unknown as SchedulerRegistry)
+    .compile();
+
+  try {
+    await app.init();
+    expect(added).toEqual(['warm']);
+    expect(real.get('warm').active).toBe(true);
+  } finally {
+    await app.close();
+    real.stopAll();
   }
 });
