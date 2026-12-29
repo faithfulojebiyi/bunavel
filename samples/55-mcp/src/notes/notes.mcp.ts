@@ -52,8 +52,8 @@ export class NotesMcp {
 
     const answer = ctx.inputResponse<ElicitResult>('confirm');
 
-    // On 2026-07-28 ask the user first; older clients can't be asked, so they delete directly.
-    if (!answer && ctx.era === 'modern' && ctx.hasClientCapability('elicitation'))
+    // On 2026-07-28 ask the user first, with a form; clients that can't show one delete directly.
+    if (!answer && ctx.era === 'modern' && ctx.hasClientCapability('elicitation.form'))
       return ctx.inputRequired({
         inputRequests: {
           confirm: McpInput.elicit(`Delete "${note.text}"?`, z.object({ sure: z.boolean() })),

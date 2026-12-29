@@ -1,7 +1,10 @@
 import { ErrorCode } from './error-codes';
 import { McpError } from './mcp-error';
 
-/** One page of a list: opaque cursors are base64url offsets. Without a page size, everything. */
+/**
+ * One page of a list: opaque cursors are base64url offsets (a missing or null cursor is the first
+ * page). Without a page size, everything.
+ */
 export function paginate<T>(
   items: readonly T[],
   cursor: unknown,
@@ -9,7 +12,7 @@ export function paginate<T>(
 ): { page: readonly T[]; nextCursor?: string } {
   let start = 0;
 
-  if (cursor !== undefined) {
+  if (cursor !== undefined && cursor !== null) {
     const text =
       typeof cursor === 'string' ? Buffer.from(cursor, 'base64url').toString('utf8') : '';
     const offset = /^\d+$/.test(text) ? Number(text) : Number.NaN;

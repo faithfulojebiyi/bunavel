@@ -44,3 +44,13 @@ test('a 2025-era client can use it too', async () => {
 
   expect(prompt.messages[0]).toMatchObject({ role: 'user', content: { type: 'text' } });
 });
+
+test('a client that only opens URLs is not asked with a form: remove deletes directly', async () => {
+  const urlOnly = await McpTestClient.create(app, { capabilities: { elicitation: { url: {} } } });
+  const added = await urlOnly.callTool('add', { text: 'Old note' });
+  const { id } = added.structuredContent as { id: string };
+
+  expect((await urlOnly.callTool('remove', { id })).content).toEqual([
+    { type: 'text', text: `Deleted note ${id}.` },
+  ]);
+});

@@ -21,6 +21,7 @@ import {
 } from '../protocol/listen';
 import type { McpDispatcher } from '../protocol/mcp-dispatcher';
 import type { McpView } from '../registry/mcp-view';
+import { SERVER_CLOSING } from '../utils/settled-within';
 import { legacyResourceRequest, type LegacyState } from './stdio-session';
 
 /** What the stdio request handlers share with their McpStdio session. */
@@ -196,16 +197,47 @@ const ORDERED = new Set(['resources/subscribe', 'resources/unsubscribe']);
 
 /**
  * A 2025-era resources request (true when it was one, answered or cancelled): subscribe and
- * unsubscribe run in the order they came, through `inOrder`.
+ * unsubscribe run in the order they came, through `inOrder`. One the server's close cancelled
+ * is still answered.
  */
-export function legacyResources(
+export async function legacyResources(
   deps: StdioDeps,
   request: JsonRpcRequest,
   serving: McpServing,
   reply: (message: JsonObject) => void,
   controller: AbortController,
 ): Promise<boolean> {
-  const run = () => stdioResources(deps, request, serving, reply, controller.signal);
+  let answered = false;
 
-  return ORDERED.has(request.method) ? deps.inOrder(run, controller.signal) : run();
+  const answer = (message: JsonObject) => {
+    answered = true;
+    reply(message);
+  };
+
+  const run = () => stdioResources(deps, request, serving, answer, controller.signal);
+  const handled = await (ORDERED.has(request.method)
+    ? deps.inOrder(run, controller.signal)
+    : run());
+
+  if (handled && !answered) answerClosing(request, controller, reply);
+
+  return handled;
+}
+
+/**
+ * A request cancelled before it ran (dropped from `inflight`): a client's cancel gets no answer, the server's close does
+ * (as a running request's does), so the client isn't left waiting.
+ */
+export function answerClosing(
+  request: JsonRpcRequest,
+  controller: AbortController,
+  reply: (message: JsonObject) => void,
+  inflight?: Map<RequestId, AbortController>,
+): void {
+  inflight?.delete(request.id);
+
+  if (controller.signal.reason === SERVER_CLOSING)
+    reply(
+      errorMessage(request.id, ErrorCode.InternalError, 'Internal error: the server is closing'),
+    );
 }

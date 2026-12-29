@@ -152,6 +152,11 @@ export class McpHttpHandler {
 
     const { view } = viewed;
 
+    // Scopes first: a token that lacks them gets the step-up challenge, whatever its headers.
+    const challenge = this.gate.scopeChallenge(authInfo, scopesFor(view, request));
+
+    if (challenge) return challenge;
+
     if (request.method === 'tools/call') {
       const tool =
         typeof request.params?.name === 'string' ? view.tool(request.params.name) : undefined;
@@ -170,10 +175,6 @@ export class McpHttpHandler {
           },
         );
     }
-
-    const challenge = this.gate.scopeChallenge(authInfo, scopesFor(view, request));
-
-    if (challenge) return challenge;
 
     if (request.method === 'subscriptions/listen') return this.listen(http, serving, request, view);
 

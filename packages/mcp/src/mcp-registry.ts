@@ -99,7 +99,19 @@ export class McpRegistry extends PrimitiveStore {
 
     for (const entry of explored.entries) this.add(entry);
 
-    for (const pending of this.pending.splice(0)) pending.compile();
+    // Every one is compiled, so one bad registration doesn't hide the others' errors.
+    const failures: unknown[] = [];
+
+    for (const pending of this.pending.splice(0))
+      try {
+        pending.compile();
+      } catch (error) {
+        failures.push(error);
+      }
+
+    for (const error of failures.slice(1)) this.logger.error('MCP registration failed', error);
+
+    if (failures.length > 0) throw failures[0];
 
     for (const warning of shadowedTemplates(this.resources, this.resourceTemplates))
       this.logger.warn(warning);

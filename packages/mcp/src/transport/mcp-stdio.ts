@@ -16,6 +16,7 @@ import { McpDispatcher } from '../protocol/mcp-dispatcher';
 import { createCall, respond } from './run-call';
 import { SERVER_CLOSING, serially, settledWithin, shutdownCap } from '../utils/settled-within';
 import {
+  answerClosing,
   endListens,
   type StdioDeps,
   stdioBatch,
@@ -153,7 +154,12 @@ export class McpStdio {
   private one(message: unknown, reply: (message: JsonObject) => void): Promise<void> | undefined {
     if (isRequest(message)) return this.track(this.request(message, reply));
 
-    if (isNotification(message)) this.notification(message);
+    if (isNotification(message))
+      stdioNotification(message, {
+        inflight: this.inflight,
+        listens: this.listens,
+        legacy: this.legacy,
+      });
     else if (!isResponse(message))
       reply(errorMessage(idOf(message), ErrorCode.InvalidRequest, 'Invalid Request'));
 
@@ -179,14 +185,6 @@ export class McpStdio {
     this.pending.add(settled);
 
     return settled;
-  }
-
-  private notification(note: JsonRpcNotification): void {
-    stdioNotification(note, {
-      inflight: this.inflight,
-      listens: this.listens,
-      legacy: this.legacy,
-    });
   }
 
   private async request(
@@ -228,8 +226,8 @@ export class McpStdio {
       return stdioListen(this.deps, request, serving, reply);
     }
 
-    // Cancelled while its resources were looked up: nothing to run, nothing to answer.
-    if (controller.signal.aborted) return void inflight.delete(request.id);
+    // Cancelled before it ran: nothing to run; only the server's close is answered.
+    if (controller.signal.aborted) return answerClosing(request, controller, reply, inflight);
 
     const scope = this.registry.scoped ? new RequestScope(request) : undefined;
     const holder = new CallAbort(controller.signal);
