@@ -20,6 +20,23 @@ minor release may include breaking changes.
   are recognized. ZIP-based documents (`.docx`, `.xlsx`, `.odt`, `.epub`) pass when the bytes are a
   ZIP, which proves the container, not the document. A type with no recognized signature, such
   as `text/csv`, or a missing `types`, throws when the rule is declared.
+- **Streaming uploads: `ctx.multipart()` and the `streamFiles` route option.** A multipart body is
+  read as it arrives, one part at a time, so large files go to disk or storage without being held in
+  memory. Text fields come as `{ kind: 'field', name, value }`; a file comes with its `name`,
+  `filename`, `type` and a `stream` of its bytes, plus `part.saveTo(path)` (a `FileSink`; a failed
+  upload removes the partly written file), `part.store(disk, key)` for `bunavel/storage` and
+  `part.skip()`. An unread
+  file stream is skipped when the next part is asked for. With `streamFiles: true` on a route with
+  `files`, nothing is parsed before the handler and `ctx.multipart()` checks each file against the
+  route's rules: field, type, extension and count from its headers, `maxSize` while it streams (413
+  as soon as it is passed, and nothing more is read), required files once the body ends. The
+  incremental parser follows RFC 7578 and RFC 2046 and limits parts, text fields, their total size,
+  part headers and the body while streaming; on the bodies browsers and Bun's `FormData` send it
+  parses what Bun's `formData()` does (the docs list where it differs on unusual ones).
+  `content: true` checks a streamed file's first 64 bytes before it is handed out, and the stream
+  still starts with them. The idempotency interceptor's default fingerprint refuses a `streamFiles`
+  route (it would buffer the body): give it `fingerprint: false` or a fingerprint of its own. The
+  buffered `files` option is unchanged.
 - **`@Static()` routes.** A GET route marked `@Static()` runs its handler once, while routes compile,
   and Bun sends the response from native code, with an ETag and 304s, without running JavaScript per
   request. It applies only when nothing else would run on the route (no guards, interceptors,

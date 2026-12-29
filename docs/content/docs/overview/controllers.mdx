@@ -46,23 +46,24 @@ Every handler receives one argument: the request context, `ctx`. Middleware, gua
 filters and the handler share one context per request. It carries the request and everything known
 about it:
 
-| Member                         | What it is                                                                                                                   |
-| ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------- |
-| `ctx.req`                      | Bun's `BunRequest`.                                                                                                          |
-| `ctx.params`                   | The path parameters.                                                                                                         |
-| `ctx.query`                    | The query string, as an object.                                                                                              |
-| `ctx.headers`                  | The request headers (`ctx.req.headers`).                                                                                     |
-| `ctx.cookies`                  | Bun's `CookieMap` for the request (see [Cookies](/docs/http/cookies)).                                                       |
-| `ctx.body`                     | The validated body, when the route declares a body schema.                                                                   |
-| `ctx.readBody()`               | Reads and parses the body once: JSON is parsed, forms become an object, anything else is text. Later calls reuse the result. |
-| `ctx.formData()`               | The body as Bun's native `FormData`, parsed once.                                                                            |
-| `ctx.ip()`                     | The client's IP address.                                                                                                     |
-| `ctx.state`                    | A per-request `Map` for passing data between stages.                                                                         |
-| `ctx.user`                     | The authenticated user, set by an authentication guard.                                                                      |
-| `ctx.route`                    | The route: `controller`, `handler`, `method`, `path`, `version` and `metadata`.                                              |
-| `ctx.signal`                   | An `AbortSignal` that aborts when the client disconnects (see [Cancellation](/docs/fundamentals/cancellation)).              |
-| `ctx.server`                   | Bun's `Server`.                                                                                                              |
-| `ctx.status()`, `ctx.header()` | Set the response status and headers (below).                                                                                 |
+| Member                         | What it is                                                                                                                                        |
+| ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ctx.req`                      | Bun's `BunRequest`.                                                                                                                               |
+| `ctx.params`                   | The path parameters.                                                                                                                              |
+| `ctx.query`                    | The query string, as an object.                                                                                                                   |
+| `ctx.headers`                  | The request headers (`ctx.req.headers`).                                                                                                          |
+| `ctx.cookies`                  | Bun's `CookieMap` for the request (see [Cookies](/docs/http/cookies)).                                                                            |
+| `ctx.body`                     | The validated body, when the route declares a body schema.                                                                                        |
+| `ctx.readBody()`               | Reads and parses the body once: JSON is parsed, forms become an object, anything else is text. Later calls reuse the result.                      |
+| `ctx.formData()`               | The body as Bun's native `FormData`, parsed once.                                                                                                 |
+| `ctx.multipart()`              | A multipart body's parts as they arrive, files as streams, without buffering (see [File upload](/docs/http/file-upload#streaming-large-uploads)). |
+| `ctx.ip()`                     | The client's IP address.                                                                                                                          |
+| `ctx.state`                    | A per-request `Map` for passing data between stages.                                                                                              |
+| `ctx.user`                     | The authenticated user, set by an authentication guard.                                                                                           |
+| `ctx.route`                    | The route: `controller`, `handler`, `method`, `path`, `version` and `metadata`.                                                                   |
+| `ctx.signal`                   | An `AbortSignal` that aborts when the client disconnects (see [Cancellation](/docs/fundamentals/cancellation)).                                   |
+| `ctx.server`                   | Bun's `Server`.                                                                                                                                   |
+| `ctx.status()`, `ctx.header()` | Set the response status and headers (below).                                                                                                      |
 
 Type the parameter as `Ctx`, with the route's path as its first type argument:
 

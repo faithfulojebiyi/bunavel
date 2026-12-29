@@ -122,7 +122,13 @@ export function withValidation(schemas: RouteSchemas, next: Step): Step {
       then(validate(headers, Object.fromEntries(ctx.headers), 'headers'), () => undefined),
     );
 
-  if (files) {
+  if (files && schemas.streamFiles) {
+    // The handler streams the parts (ctx.multipart()): only the type is checked up front.
+    stages.push((ctx) => {
+      if (!isMultipart(ctx.req))
+        throw new UnsupportedMediaTypeException('Expected a multipart/form-data body');
+    });
+  } else if (files) {
     stages.push((ctx) => {
       if (!isMultipart(ctx.req))
         throw new UnsupportedMediaTypeException('Expected a multipart/form-data body');

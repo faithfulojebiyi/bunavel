@@ -1,6 +1,6 @@
 import { BadRequestException, PayloadTooLargeException } from '../exceptions/http-exceptions';
 import { ValidationException, type ValidationIssue } from '../exceptions/validation.exception';
-import { extensionOf } from './random-filename';
+import { fileIssues, missingIssue } from './file-checks';
 import type { FilesSpec, RequestFormData } from './upload.interface';
 
 export const isMultipart = (req: Request): boolean =>
@@ -76,23 +76,7 @@ export function extractUpload(
       });
     }
 
-    const refused = rule.types && refusedType(rule.types, value);
-
-    if (refused !== undefined) {
-      issues.push({
-        in: 'files',
-        path: name,
-        message: `File type '${refused || 'unknown'}' is not accepted (expected ${rule.types!.join(', ')})`,
-      });
-    }
-
-    if (rule.extensions && !rule.extensions.includes(extensionOf(value.name))) {
-      issues.push({
-        in: 'files',
-        path: name,
-        message: `File extension '${extensionOf(value.name) || 'none'}' is not accepted (expected ${rule.extensions.join(', ')})`,
-      });
-    }
+    issues.push(...fileIssues(name, rule, value));
   }
 
   const files: Record<string, File | File[] | undefined> = {};
@@ -101,13 +85,9 @@ export function extractUpload(
     const rule = spec[name]!;
     const list = found.get(name) ?? [];
 
-    if (list.length < rule.minCount || (!rule.many && !rule.optional && list.length === 0)) {
-      issues.push({
-        in: 'files',
-        path: name,
-        message: rule.many ? `At least ${rule.minCount} file(s) required` : 'File is required',
-      });
-    }
+    const missing = missingIssue(name, rule, list.length);
+
+    if (missing) issues.push(missing);
 
     files[name] = rule.many ? list : list[0];
   }
@@ -115,49 +95,6 @@ export function extractUpload(
   if (issues.length > 0) throw new ValidationException(issues);
 
   return { files, fields };
-}
-
-export const essence = (type: string): string => type.split(';', 1)[0]!.trim().toLowerCase();
-
-/** What may be looked up as an extension: Bun.file() throws ENAMETOOLONG on a huge one. */
-const LOOKUP_EXTENSION = /^\.[a-z0-9]{1,16}$/i;
-
-/**
- * The type of a file name's extension, when Bun knows it (`x.pdf`: application/pdf); '' for
- * no extension or one it doesn't know.
- */
-export function typeOfName(name: string): string {
-  const ext = extensionOf(name);
-  const type = LOOKUP_EXTENSION.test(ext) ? essence(Bun.file(`x${ext}`).type) : '';
-
-  return type === 'application/octet-stream' ? '' : type;
-}
-
-/**
- * The type `types` refuses for `file`, if any: the one the client claims (`File.type`, which
- * Bun takes from the part's Content-Type), and the name's own type when its extension is known,
- * must both match. So `x.pdf` sent as `image/png` is refused by `image/*`.
- */
-function refusedType(types: readonly string[], file: File): string | undefined {
-  const accepted = (type: string) => types.some((t) => typeMatches(t, type));
-
-  if (!accepted(file.type)) return essence(file.type);
-
-  const byName = typeOfName(file.name);
-
-  return byName && !accepted(byName) ? byName : undefined;
-}
-
-export function typeMatches(pattern: string, type: string): boolean {
-  if (pattern === '*/*') return true;
-
-  const actual = essence(type);
-
-  if (actual === '') return false;
-
-  if (pattern.endsWith('/*')) return actual.startsWith(pattern.slice(0, -1));
-
-  return actual === pattern;
 }
 
 export const malformedMultipart = () => new BadRequestException('Malformed multipart body');

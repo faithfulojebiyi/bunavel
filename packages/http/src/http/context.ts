@@ -6,7 +6,12 @@ import { BadRequestException } from './exceptions/http-exceptions';
 import { HttpException } from './exceptions/http.exception';
 import { type BodySource, limitBody } from './upload/body-limit';
 import { isMultipart } from './upload/extract-upload';
-import type { RequestFormData } from './upload/upload.interface';
+import { BodyConsumedError } from './exceptions/body-consumed.error';
+import type * as Multipart from './upload/multipart/interfaces/multipart.interface';
+import { multipartOf } from './upload/multipart/start-multipart';
+import type { FilesSpec, RequestFormData } from './upload/upload.interface';
+
+export { BodyConsumedError };
 
 /**
  * App-wide type registry. Augment it once to type `ctx.user` everywhere:
@@ -246,6 +251,16 @@ export class Context {
   }
 
   /**
+   * The multipart body's parts as they arrive, files as streams, never held in memory (see
+   * the file upload docs). The body can be read only once.
+   */
+  multipart(
+    options?: Multipart.MultipartOptions,
+  ): AsyncGenerator<Multipart.MultipartPart, void, undefined> {
+    return multipartOf(this, options);
+  }
+
+  /**
    * The request to read the body from: a clone on mounts (cloned now, before the mounted
    * handler reads the stream; a consumed body throws), capped by the route's body limit.
    */
@@ -273,6 +288,8 @@ export interface RouteInfo {
   version?: string | undefined;
   /** Largest body the route reads, in bytes (`maxBodySize`, or derived from `files`). */
   maxBodySize?: number | undefined;
+  /** A `streamFiles` route's file rules, the default of `ctx.multipart()`. */
+  streamFiles?: FilesSpec | undefined;
   /** An @Sse() route: its result is an event source, streamed rather than serialized. */
   sse?: boolean | undefined;
   /**
@@ -292,17 +309,6 @@ function parseQuery(url: string): Record<string, string> {
   for (const [k, v] of new URLSearchParams(url.slice(q + 1))) out[k] = v;
 
   return out;
-}
-
-/**
- * Thrown when the request body was already consumed (middleware read `ctx.req` directly):
- * a server bug, so it answers a logged 500 rather than a 400.
- */
-export class BodyConsumedError extends TypeError {
-  constructor() {
-    super('Request body was already read; read it with ctx.readBody() or ctx.formData()');
-    this.name = 'BodyConsumedError';
-  }
 }
 
 /**

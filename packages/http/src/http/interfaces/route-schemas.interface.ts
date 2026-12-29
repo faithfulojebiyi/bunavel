@@ -15,6 +15,13 @@ export interface RouteSchemas {
    */
   files?: FilesSpec;
   /**
+   * With `files`: the upload is streamed rather than buffered. The route still requires
+   * `multipart/form-data` (415) and gets its body limit from `files`, but nothing is parsed
+   * before the handler: it reads the parts with `ctx.multipart()`, which checks them against
+   * `files` as they arrive. `ctx.files` is undefined, and the route can't take a `body` schema.
+   */
+  streamFiles?: boolean;
+  /**
    * Largest request body this route reads, in bytes or `'10mb'` (413 past it). Defaults to what
    * the `files` rules add up to when they all set `maxSize` (and `maxCount`). It can only lower
    * the server's `maxRequestBodySize` (Bun's default 128 MB), which Bun enforces first.

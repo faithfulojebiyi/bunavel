@@ -176,6 +176,7 @@ export class RouterExplorer {
           version,
           metadata,
           maxBodySize: def.schemas ? routeBodyLimit(def.schemas) : undefined,
+          streamFiles: def.schemas?.streamFiles ? def.schemas.files : undefined,
           sse: def.sse !== undefined,
           app: mod.container,
         };

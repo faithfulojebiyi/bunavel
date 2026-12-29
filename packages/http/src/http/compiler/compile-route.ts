@@ -113,6 +113,14 @@ export function compileRoute(input: CompileInput): BunHandler {
   const response = schemas?.response;
   const where = `${info.controller.name}.${info.handler}`;
 
+  if (schemas?.streamFiles && !schemas.files)
+    throw new Error(`${where}: streamFiles streams the files the route declares in 'files'`);
+
+  if (schemas?.streamFiles && schemas.body)
+    throw new Error(
+      `${where}: a streamFiles route reads its text fields from ctx.multipart(), so it can't take a body schema`,
+    );
+
   if (response && sseOptions)
     throw new Error(
       `${where}: an @Sse() route streams events, so a response schema can't apply to it`,

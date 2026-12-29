@@ -181,7 +181,7 @@ A replay keeps `content-type`, `content-language`, `content-disposition`, `locat
 
 ### Fingerprints
 
-The fingerprint is a SHA-256. JSON is hashed with object keys sorted. Forms are hashed field by field, files by name, type and content hash. Other bodies are hashed as raw bytes.
+The fingerprint is a SHA-256. JSON is hashed with object keys sorted. Forms are hashed field by field, files by name, type and content hash. Other bodies are hashed as raw bytes. On a route that streams its upload (`streamFiles`), the default fingerprint would hold the body in memory, so it refuses: such a request answers 500 and logs why. Give those routes `fingerprint: false` or a fingerprint that reads no body (see [Streaming large uploads](/docs/http/file-upload#streaming-large-uploads)).
 
 The body is read in full from a clone before the handler runs. Past `maxRequestBodySize` it answers 413 without claiming the key or reading the rest.
 

@@ -1,5 +1,5 @@
 import { ValidationException, type ValidationIssue } from '../exceptions/validation.exception';
-import { essence, typeMatches, typeOfName } from './extract-upload';
+import { type CheckedFile, essence, typeMatches, typeOfName } from './file-checks';
 import type { FilesSpec } from './upload.interface';
 import { IDENTIFIABLE_TYPES, SIGNATURE_BYTES, identify } from './utils/file-signatures';
 
@@ -39,7 +39,20 @@ async function contentIssue(
   file: File,
   types: readonly string[],
 ): Promise<ValidationIssue | undefined> {
-  const found = identify(await file.slice(0, SIGNATURE_BYTES).bytes());
+  return headIssue(path, await file.slice(0, SIGNATURE_BYTES).bytes(), file, types);
+}
+
+/**
+ * The issue with a file whose first bytes are `head` (up to `SIGNATURE_BYTES`), under a
+ * `content: true` rule accepting `types`: shared by buffered files and streamed parts.
+ */
+export function headIssue(
+  path: string,
+  head: Uint8Array,
+  file: CheckedFile,
+  types: readonly string[],
+): ValidationIssue | undefined {
+  const found = identify(head);
 
   const expected = types.join(', ');
   const issue = (message: string): ValidationIssue => ({ in: 'files', path, message });

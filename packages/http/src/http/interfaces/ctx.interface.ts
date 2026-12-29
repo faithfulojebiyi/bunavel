@@ -17,6 +17,18 @@ export type PathParams<P extends string> = { [K in ParamKeys<P>]: string };
 
 type Out<S, Fallback> = S extends StandardSchemaV1 ? StandardSchemaV1.InferOutput<S> : Fallback;
 
+/**
+ * `ctx.files`: undefined on a `streamFiles: true` route (the handler reads `ctx.multipart()`),
+ * possibly undefined when `streamFiles` is a `boolean`.
+ */
+type FilesOf<S extends RouteSchemas> = S extends { streamFiles: infer F }
+  ? [F] extends [true]
+    ? undefined
+    : true extends F
+      ? UploadedFilesOf<S['files']> | undefined
+      : UploadedFilesOf<S['files']>
+  : UploadedFilesOf<S['files']>;
+
 type RouteTypeKey = 'params' | 'query' | 'body' | 'headers' | 'response';
 
 /**
@@ -32,7 +44,7 @@ export type Ctx<P extends string = string, S extends RouteSchemas = {}> = Omit<
   readonly params: Out<S['params'], PathParams<P>>;
   readonly query: Out<S['query'], Record<string, string | undefined>>;
   readonly body: Out<S['body'], unknown>;
-  readonly files: UploadedFilesOf<S['files']>;
+  readonly files: FilesOf<S>;
   /**
    * Type-only, never set: the schemas this Ctx names, so a typed client (bunavel/client) can read
    * their input types (what goes on the wire) and the response schema's output. The route

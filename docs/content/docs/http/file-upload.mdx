@@ -5,7 +5,8 @@ description: Accept multipart uploads as Bun File objects, with per-field size, 
 
 Uploaded files are declared as route options. bunavel parses multipart bodies with Bun's native
 `formData()`, checks every file against the rules you declared before your handler runs, and hands
-you each file as a Bun `File`.
+you each file as a Bun `File`. For files too large to hold in memory, [stream the
+upload](#streaming-large-uploads) instead.
 
 ## A single file
 
@@ -195,7 +196,9 @@ Some limits are worth knowing:
 
 ## Body size limits
 
-Bun's `formData()` buffers the whole body, so limits are enforced before parsing.
+Bun's `formData()` buffers the whole body, so limits are enforced before parsing: a 50 MB upload
+sits in memory in full before your handler runs. To write large files to disk or storage as they
+arrive, [stream the upload](#streaming-large-uploads).
 
 - `app.listen({ maxRequestBodySize })` sets Bun's server-wide cap (default 128 MB). Bun answers 413
   itself. See [HTTP server](/docs/http/http-server).
@@ -229,6 +232,134 @@ mount.
 `ctx.bodyCached` is true once either has read the body. `ctx.req.bodyUsed && !ctx.bodyCached` means
 some code read `ctx.req` directly and the body is gone.
 
+## Streaming large uploads
+
+`ctx.multipart()` reads the body as it arrives, one part at a time, without holding files in
+memory. Use it for files that may be large (video, archives, backups) or many, and keep the buffered
+`files` option for small files, where a `File` in hand is simpler.
+
+Add `streamFiles: true` to a route with `files`: nothing is parsed before the handler, which reads
+the parts in the order the client sent them. Text fields are `{ kind: 'field', name, value }`;
+files are `{ kind: 'file', name, filename, type, stream }`:
+
+```ts title="src/videos/videos.controller.ts"
+import { Controller, Post, UploadedFile, randomFilename, type Ctx } from 'bunavel';
+
+const VideoFiles = { video: UploadedFile({ maxSize: '2gb', types: ['video/*'] }) };
+
+@Controller('videos')
+export class VideosController {
+  @Post('/', { files: VideoFiles, streamFiles: true })
+  async upload(ctx: Ctx<'/', { files: typeof VideoFiles; streamFiles: true }>) {
+    let title = '';
+    let name = '';
+
+    for await (const part of ctx.multipart()) {
+      if (part.kind === 'field' && part.name === 'title') title = part.value;
+      else if (part.kind === 'file') {
+        name = randomFilename({ name: part.filename });
+        await part.saveTo(`./uploads/${name}`);
+      }
+    }
+
+    return { title, name };
+  }
+}
+```
+
+A file's bytes come before the next part, so read each file's `stream` (or await `saveTo()`,
+`store()` or `skip()`) before the loop moves on. A stream left unread is skipped when the next part
+is asked for (its bytes still count against `maxSize`); one being read then, including one handed
+to something the loop didn't await, errors with a `PartSkippedError`. Breaking out of the loop
+stops reading the body. `ctx.multipart()` can't run on a [mount](/docs/http/routing#mounting-a-fetch-handler): the mounted
+handler reads the body too, so streaming it would hold it in memory; it throws there.
+
+The checks are the buffered option's, made as early as the stream allows:
+
+- A file's field, `types`, `extensions` and `maxCount` are checked from its headers, before it is
+  yielded. `part.type` is the type Bun's `formData()` would give the `File`.
+- With `content: true`, the file's first 64 bytes (all of it, when shorter) are read before it is
+  yielded and checked as for a buffered file. A mismatch ends the upload with the same 400 issue;
+  otherwise the stream still starts with those bytes.
+- `maxSize` is counted while the file streams: once it is passed, the stream errors with a 413 and
+  nothing more of the body is read.
+- A missing required file, or fewer than `minCount`, is reported once the body ends, by the loop's
+  last step. Treat files you saved as provisional until the loop finishes.
+
+So the first problem ends the upload, rather than every problem being listed at once. Errors are
+thrown by the loop or the file's stream, and answer the same statuses as the buffered option. A
+client that disconnects mid-upload errors them with the request's abort reason. `ctx.files` is
+undefined on a `streamFiles` route, and it can't take a `body` schema: validate the text fields
+yourself once you have them.
+
+### Saving files
+
+`part.saveTo(path)` writes the file with a `FileSink`, flushing each chunk so a slow disk holds
+the upload back instead of buffering it. If the upload fails (too large, cut off, aborted), the
+partly written file is removed and the error rethrown.
+
+`part.store(disk, key)` streams the file to [file storage](/docs/application/file-storage):
+
+```ts title="src/videos/videos.controller.ts"
+for await (const part of ctx.multipart()) {
+  if (part.kind === 'file')
+    await part.store(this.storage, `videos/${randomFilename({ name: part.filename })}`);
+}
+```
+
+It streams the file to the disk's `write()`, as `disk.write(key, new Response(part.stream), { type:
+part.type })`; how the bytes are stored is up to the disk. The local disk writes them to a
+temporary file and moves it into place, so a failed upload (too large, cut off, aborted) leaves
+neither an object nor a temporary file behind; bunavel's tests check this. For the S3 disk, the
+stream goes to Bun's S3 client `write()`, and how that client sends it and cleans up after a failed
+upload is not something bunavel checks. Anything else can read `part.stream` directly:
+
+```ts
+await Bun.write(path, new Response(part.stream));
+```
+
+`Bun.write` leaves a partly written file behind when the stream errors, so remove it yourself.
+
+### Idempotency
+
+The [idempotency](/docs/reliability/idempotency-keys) interceptor's default fingerprint hashes the
+request body, which would hold a streamed upload in memory. On a `streamFiles` route it refuses
+instead: a request with an `Idempotency-Key` answers 500 and logs an error naming the route. Set
+`@Idempotent({ fingerprint: false })`, or a `fingerprint` function that reads no body (headers,
+the user, a field the client sends in the query), on such routes.
+
+### Without a route option
+
+`ctx.multipart(options)` works on any route, with rules passed in: `{ files: { video:
+UploadedFile({ maxSize: '2gb' }) } }`. Without `files`, any field may carry a file. A non-multipart
+body answers 415. Limits apply while the body streams in, all answering 413:
+
+| Option          | Default           | Description                                                         |
+| --------------- | ----------------- | ------------------------------------------------------------------- |
+| `files`         | the route's       | The file fields and their rules. A file under any other field: 400. |
+| `maxBodySize`   | the route's limit | Largest body. A larger `Content-Length` is refused before reading.  |
+| `maxParts`      | `1000`            | Most parts of any kind.                                             |
+| `maxFields`     | `1000`            | Most text fields.                                                   |
+| `maxFieldsSize` | `'1mb'`           | Most bytes of all text fields together (they are held in memory).   |
+| `maxHeaderSize` | `'16kb'`          | Most bytes in one part's headers.                                   |
+
+The parser follows RFC 7578 and RFC 2046: a quoted or bare boundary of up to 70 characters, a
+preamble and epilogue, transport padding after a boundary, and quoted parameters with backslash
+escapes. Parts that are not form fields (no `name`, or a disposition other than `form-data`) are
+skipped, as Bun's `formData()` skips them. `filename*` is ignored, as RFC 7578 tells senders not to
+use it. A malformed body answers 400.
+
+On the bodies browsers and Bun's `FormData` send, the parts are the ones Bun's `formData()` finds.
+On unusual bodies it follows the RFCs where Bun doesn't:
+
+- `--boundary` without a CRLF before it is content; Bun takes it for a delimiter.
+- Spaces or tabs after a boundary are accepted; Bun drops the part.
+- A bare parameter (`name=a; filename=b.txt`) is read as two parameters; Bun reads one.
+- Backslash escapes in quoted parameters are applied; Bun keeps the backslashes.
+- A part with no headers at all is skipped; Bun refuses the body.
+- A close delimiter not preceded by CRLF (`\r--boundary--`) is malformed (400); Bun accepts it as an
+  empty body.
+
 ## Options
 
 `UploadedFile(options)`:
@@ -253,5 +384,6 @@ Route options that affect uploads:
 | Option        | Type        | Description                                                                            |
 | ------------- | ----------- | -------------------------------------------------------------------------------------- |
 | `files`       | `FilesSpec` | The multipart fields that carry files, by field name.                                  |
+| `streamFiles` | `boolean`   | With `files`, streams the upload: the handler reads it with `ctx.multipart()`.         |
 | `body`        | schema      | With `files`, validates the text fields instead of a JSON body.                        |
 | `maxBodySize` | `Size`      | Largest body this route reads. Defaults to what the file rules add up to, if they can. |

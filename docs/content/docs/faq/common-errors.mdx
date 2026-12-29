@@ -144,12 +144,12 @@ Import it once for its side effects (`import 'bunavel/microservices'`), not only
 
 These answer a request with a 500 and are logged, since they are bugs in the app rather than client errors.
 
-| Message                                                                        | Cause                                                                                                  |
-| ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------ |
-| `Request body was already read; read it with ctx.readBody() or ctx.formData()` | Code read `ctx.req` directly before `readBody()` or a body schema. See [Raw body](/docs/faq/raw-body). |
-| `Middleware X neither returned a response nor called next()`                   | A middleware returned `undefined` without calling `next()`.                                            |
-| `Middleware X called next() more than once`                                    | Call `next()` once per request.                                                                        |
-| `Middleware X called next() after it had already finished`                     | `next()` ran from a timer or a floating promise after the middleware returned.                         |
+| Message                                                                                         | Cause                                                                                                                                     |
+| ----------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `Request body was already read; read it with ctx.readBody(), ctx.formData() or ctx.multipart()` | Code read `ctx.req` directly before `readBody()` or a body schema, or called `ctx.multipart()` twice. See [Raw body](/docs/faq/raw-body). |
+| `Middleware X neither returned a response nor called next()`                                    | A middleware returned `undefined` without calling `next()`.                                                                               |
+| `Middleware X called next() more than once`                                                     | Call `next()` once per request.                                                                                                           |
+| `Middleware X called next() after it had already finished`                                      | `next()` ran from a timer or a floating promise after the middleware returned.                                                            |
 
 ## Startup and shutdown
 

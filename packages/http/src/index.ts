@@ -126,6 +126,14 @@ export type {
   Size,
   UploadedFilesOf,
 } from './http/upload/upload.interface';
+export { PartSkippedError } from './http/upload/multipart/file-part';
+export type {
+  MultipartField,
+  MultipartFile,
+  MultipartOptions,
+  MultipartPart,
+  PartStore,
+} from './http/upload/multipart/interfaces/multipart.interface';
 export { sse } from './http/sse/sse';
 export { formatSse } from './http/sse/format-sse';
 export type { SseMessage, SseOptions, SseSource } from './http/sse/sse.interface';

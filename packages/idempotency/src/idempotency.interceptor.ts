@@ -243,6 +243,12 @@ export class IdempotencyInterceptor implements Interceptor {
     if (plan.fingerprint === false) return '-';
 
     if (plan.fingerprint === undefined) {
+      // The default fingerprint hashes the body, which would hold a streamed upload in memory.
+      if (ctx.route.streamFiles)
+        throw new Error(
+          `IdempotencyInterceptor on ${ctx.route.method} ${ctx.route.path}: the route streams its upload (streamFiles), so the default fingerprint would buffer the whole body; set fingerprint: false or a fingerprint function in @Idempotent()`,
+        );
+
       // Once per request: a retry attempt reuses it (the body isn't read twice).
       const limit = Math.min(this.options.maxRequestBodySize, ctx.route.maxBodySize ?? Infinity);
       const fp = (state.fingerprint ??= await defaultFingerprint(ctx, scope, limit));
