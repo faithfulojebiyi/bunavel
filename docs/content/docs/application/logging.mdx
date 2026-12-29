@@ -298,6 +298,60 @@ LoggerModule.forRoot({
 });
 ```
 
+### Allowed fields
+
+Redaction hides what you name. `allowFields` works the other way round: a line carries only the fields
+it lists, so a field nobody listed, such as an uploaded file's name a handler logged, never reaches the
+output. Paths use the same syntax as `redact`:
+
+```ts
+LoggerModule.forRoot({
+  base: { service: 'billing' },
+  allowFields: ['service', 'userId', 'user.id', 'items.*.sku', 'order', 'err.code', 'status'],
+});
+
+log.info('stored', { userId: 'u1', fileName: 'tax-return.pdf', user: { id: 7, email: 'a@b.c' } });
+// {"time":...,"level":"info","msg":"stored","service":"billing","userId":"u1","user":{"id":7}}
+```
+
+- A path keeps everything under it: `order` keeps the whole object, `user.id` keeps only `user.id`.
+- `*` matches any key at one level, and array items are reached by index (`items.0.sku`, `items.*.sku`).
+- Fields not on the list are dropped, key and all, not censored. Key names can hold data too, such as
+  a map keyed by file name. A value with only keys under it allowed, such as a string at `user` when
+  `user.id` is listed, is dropped as well, and so is a censored value or a failure note
+  (`[Serializer failed: ...]`) at such a key.
+- A container whose keys were all dropped stays, empty: `user.id` with `{ user: { name } }` writes
+  `"user":{}`, and `list.*.id` writes `[{}]`.
+- Dropped array items close up, so positions shift: `arr.1` with `['zero', 'one']` writes `["one"]`.
+- `allowFields: []` writes no fields, only the keys every line has.
+- The list applies to every field: the line's own, `base` fields, `child()` bindings, `assign()`
+  fields, access lines' fields (`method`, `path`, `route`, `status`, `durationMs`, `bytes`, `userAgent`,
+  `outcome`, `transport`, `id`), and fields of errors. It applies to every destination, including
+  records forwarded to another logger and records captured in tests.
+- Always written: the line's own keys (`time`, `level`, `msg`, `context`, `requestId`, `traceId` and
+  `spanId`), and an error's `type`, `message` and `stack`, with its `cause` and `errors` chain. An
+  error's other fields, `code` included, are kept only where a path reaches them: `err.code`,
+  `err.cause.code`, `err.errors.*.code`. An Error inside an allowed field keeps its texts the same way.
+- A field renamed because it clashes with a reserved key is allowed by its written name (`_requestId`).
+- Redaction still applies to what is kept: an allowed `user` still has `user.password` censored.
+- When `path` isn't allowed, it leaves the HTTP access line's message too: the route template stands
+  in for it (`GET /files/:name 200 1.2ms`), or nothing when no route matched (`GET 404 0.4ms`).
+- An invalid path, such as `'a..b'` or `'a['`, throws when `forRoot()` or `Logger.create()` is called.
+  The syntax is that of `redact` paths, `a[*]` included, but stricter: a bracketed key must be
+  quoted (`h["x-id"]`, not `h[x-id]`), since a mistyped path would drop fields without a word.
+
+<Callout type="warn">
+  The message is text, not a field, and the allowlist doesn't read it, so a file name interpolated
+  into it is written. Only the credential stripping that redaction does on messages applies there.
+  Pass such values as fields to keep them out, and keep them out of error messages. An object passed
+  after the message (`log.info('got', user)`, an array, a Map) is written there as its type alone,
+  `[User]`, rather than inspected. bunavel's own messages name some data the allowlist can't reach
+  either: subjects and topics of dropped messages, lock and election keys, Redis stream keys.
+</Callout>
+
+The paths are compiled once into a lookup tree. Without `allowFields` nothing changes; with it, each key
+costs a lookup or two in that tree.
+
 ## bunavel's own logs
 
 bunavel's packages log through `LoggerModule`, each under a context such as `bunavel:queue` or
@@ -393,6 +447,7 @@ For unit tests, `createTestLogger()` alone gives a logger that writes nowhere, a
 | `format`        | `'auto'`                               | `'json'`, `'pretty'` or `'auto'`.                                        |
 | `base`          | none                                   | Fields on every line.                                                    |
 | `redact`        | on                                     | Paths array, `{ paths, keys, messages, censor }`, or `false`.            |
+| `allowFields`   | every field                            | The only field paths written; see [Allowed fields](#allowed-fields).     |
 | `destination`   | `'stdout'`                             | `'stdout'`, `'stderr'`, `{ path }`, a writable or another logger.        |
 | `timestamp`     | `'iso'`                                | JSON `time` as an ISO string or `'epoch'` milliseconds.                  |
 | `colors`        | on for a terminal, off with `NO_COLOR` | Pretty output colours.                                                   |

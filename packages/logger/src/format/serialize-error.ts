@@ -1,3 +1,4 @@
+import { type AllowState, OMIT } from './allow-list';
 import type { Sanitizer } from './sanitize';
 import { truncate, put } from './values';
 
@@ -19,8 +20,18 @@ const SKIP = new Set(['name', 'message', 'stack', 'cause', 'errors']);
  * Messages and stacks are redacted and truncated; `cause` chains and AggregateError
  * `errors` are followed up to `maxCauses` deep, cycles marked `[Circular]`. A thrown value
  * that isn't an Error is logged as `{ type, message }`.
+ *
+ * With an allowlist (`allow`: the error's state against it), type, message, stack and the
+ * cause and errors chain are always kept; the error's own fields (`code`, `path`...) only
+ * where a listed path reaches them (`err.code`, `err.cause.code`, `err.errors.*.code`).
  */
-export function serializeError(err: unknown, s: Sanitizer, stack: unknown[], level = 0): unknown {
+export function serializeError(
+  err: unknown,
+  s: Sanitizer,
+  stack: unknown[],
+  level = 0,
+  allow?: AllowState,
+): unknown {
   const { limits, redactor } = s.config;
   // Cut first: redaction then runs on a bounded input (a 20 MB message would block for seconds).
   const text = (value: string) =>
@@ -32,7 +43,9 @@ export function serializeError(err: unknown, s: Sanitizer, stack: unknown[], lev
     if (err === null || typeof err !== 'object')
       return { type: typeof err, message: text(String(err)) };
 
-    return s.value(err, undefined, level, stack);
+    const value = s.value(err, undefined, allow, level, stack);
+
+    return value === OMIT ? {} : value;
   }
 
   if (stack.includes(err)) return '[Circular]';
@@ -65,7 +78,13 @@ export function serializeError(err: unknown, s: Sanitizer, stack: unknown[], lev
         continue;
       }
 
-      if (value !== undefined) put(out, key, s.field(key, value, undefined, level + 1, stack));
+      const fieldAllow = s.allowed(allow, key);
+
+      if (value === undefined || fieldAllow === null) continue;
+
+      const field = s.field(key, value, undefined, fieldAllow, level + 1, stack);
+
+      if (field !== OMIT) put(out, key, field);
     }
 
     if (level < limits.maxCauses) {
@@ -75,7 +94,8 @@ export function serializeError(err: unknown, s: Sanitizer, stack: unknown[], lev
         cause = err.cause;
       } catch {}
 
-      if (cause !== undefined) out.cause = serializeError(cause, s, stack, level + 1);
+      if (cause !== undefined)
+        out.cause = serializeError(cause, s, stack, level + 1, kept(s, allow, 'cause'));
 
       let errors: unknown;
 
@@ -86,7 +106,11 @@ export function serializeError(err: unknown, s: Sanitizer, stack: unknown[], lev
       if (Array.isArray(errors)) {
         const max = limits.maxArrayLength;
 
-        out.errors = errors.slice(0, max).map((e) => serializeError(e, s, stack, level + 1));
+        const each = kept(s, allow, 'errors');
+
+        out.errors = errors
+          .slice(0, max)
+          .map((e, i) => serializeError(e, s, stack, level + 1, kept(s, each, String(i))));
 
         if (errors.length > max) out.errors.push(`… ${errors.length - max} more`);
       }
@@ -105,6 +129,11 @@ export function serializeError(err: unknown, s: Sanitizer, stack: unknown[], lev
   } finally {
     stack.pop();
   }
+}
+
+/** The allowlist state of a part an error always keeps (no allowlist: undefined). */
+function kept(s: Sanitizer, allow: AllowState, key: string): AllowState {
+  return allow === undefined ? undefined : s.config.allow!.keep(allow, key);
 }
 
 /** The built-in `req` serializer: a Request, a bunavel Context (`ctx.req`), or a plain object. */

@@ -19,6 +19,7 @@ import {
   type LogLevel,
   SAFE_REQUEST_ID,
 } from '../logger.constants';
+import { isFieldPath } from '../format/allow-list';
 import { pathMatcher } from './path-matcher';
 import { requestUuid } from './request-ids';
 
@@ -63,6 +64,18 @@ function redactOf(input: LoggerModuleOptions['redact']): ResolvedRedact | undefi
     messages: o.messages ?? true,
     censor: o.censor ?? DEFAULT_CENSOR,
   };
+}
+
+function allowFieldsOf(input: LoggerModuleOptions['allowFields']): string[] | undefined {
+  if (input === undefined) return undefined;
+
+  if (!Array.isArray(input)) throw new Error('LoggerModule: allowFields must be an array of paths');
+
+  for (const path of input as unknown[])
+    if (!isFieldPath(path))
+      throw new Error(`LoggerModule: invalid allowFields path ${JSON.stringify(path)}`);
+
+  return [...input];
 }
 
 function requestIdOf(input: LoggerModuleOptions['requestId']): ResolvedRequestId | undefined {
@@ -168,6 +181,7 @@ export function resolveOptions(options: LoggerModuleOptions = {}): ResolvedLogge
     format: pretty ? 'pretty' : 'json',
     base: { ...options.base },
     redact: redactOf(options.redact),
+    allowFields: allowFieldsOf(options.allowFields),
     destination: options.destination ?? 'stdout',
     timestamp: options.timestamp ?? 'iso',
     colors: options.colors ?? (isTty(options.destination) && !process.env.NO_COLOR),

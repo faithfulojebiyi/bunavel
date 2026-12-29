@@ -37,3 +37,18 @@ export function summarizeBinary(value: ArrayBufferView | ArrayBuffer): string {
 
   return `[${name} ${value.byteLength} bytes${value.byteLength ? `: ${hex}${more}` : ''}]`;
 }
+
+/** Own enumerable entries, a throwing getter read as a note instead of failing the line. */
+export function* entriesOf(obj: object): Generator<[string, unknown]> {
+  for (const key of Object.keys(obj)) {
+    let value: unknown;
+
+    try {
+      value = (obj as Record<string, unknown>)[key];
+    } catch (error) {
+      value = `[Unreadable: ${(error as Error)?.message ?? String(error)}]`;
+    }
+
+    yield [key, value];
+  }
+}

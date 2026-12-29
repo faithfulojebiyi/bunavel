@@ -23,6 +23,17 @@ export interface LoggerModuleOptions {
    * `false` turns redaction off.
    */
   redact?: RedactOptions | string[] | false;
+  /**
+   * The only fields a line may carry: paths as in `redact` (`'userId'`, `'user.id'`,
+   * `'items.*.sku'`). A path keeps everything under it; any other field (base fields,
+   * bindings, assigned fields, an access line's, an error's own) is dropped. The line's own
+   * keys (time, level, msg, context, requestId, traceId, spanId) and an error's type, message,
+   * stack and causes are always written. Redaction still applies to what is kept. The message
+   * text isn't a field: what is interpolated into it is written, though an object passed after
+   * the message (a class instance, an array) is written there as its type alone (`[User]`).
+   * `[]` writes no fields. Default: every field.
+   */
+  allowFields?: string[];
   /** Where lines go. Default `'stdout'`. */
   destination?: LogDestination;
   /** JSON `time`: an ISO string (default) or epoch milliseconds. */

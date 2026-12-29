@@ -145,6 +145,7 @@ export class Logger {
  */
 function method(logger: Logger, levelValue: number): LogFn {
   const core = logger.core;
+  const typesOnly = core.sanitizer.config.allow !== undefined;
 
   return function () {
     if (core.levelValue > levelValue) return;
@@ -153,7 +154,7 @@ function method(logger: Logger, levelValue: number): LogFn {
       core.emit(
         levelValue,
         // oxlint-disable-next-line prefer-rest-params
-        parseArgs(arguments),
+        parseArgs(arguments, typesOnly),
         logger.context,
         logger.fields(),
         undefined,

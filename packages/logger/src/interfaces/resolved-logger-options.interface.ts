@@ -34,6 +34,8 @@ export interface ResolvedLoggerOptions {
   format: 'pretty' | 'json';
   base: Record<string, unknown>;
   redact: ResolvedRedact | undefined;
+  /** Undefined: every field is written. */
+  allowFields: string[] | undefined;
   destination: LogDestination;
   timestamp: 'iso' | 'epoch';
   colors: boolean;

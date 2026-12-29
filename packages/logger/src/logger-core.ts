@@ -1,4 +1,5 @@
 import { currentObservedCall, epochMs, type ObservedCall } from '@bunavel/core/internal';
+import { AllowList } from './format/allow-list';
 import { JsonFormatter } from './format/json-format';
 import { jsonValue, quote } from './format/json-text';
 import { PrettyFormatter } from './format/pretty-format';
@@ -46,6 +47,7 @@ export class LoggerCore {
     this.sanitizer = new Sanitizer({
       limits: options.limits,
       redactor,
+      allow: options.allowFields && new AllowList(options.allowFields),
       // No prototype: a field named `constructor` or `toString` has no serializer.
       serializers: Object.assign(
         Object.create(null) as Record<string, (value: unknown) => unknown>,

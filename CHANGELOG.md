@@ -12,31 +12,40 @@ minor release may include breaking changes.
 
 - **`content` option for `UploadedFile()` and `UploadedFiles()`.** With `content: true`, each file's
   first 64 bytes must be the signature of a type its `types` accepts, so a JPEG named `x.png` and
-  sent as `image/png` is refused by `['image/png']`. The file must also have been sent as the
-  format its bytes are (its `File.type`, and its name's type when known; aliases count), so even
-  `['*/*']` refuses a GIF sent as `image/png` or named `x.html`. Only the head is read, and only for files that
-  passed every other check; a mismatch answers 400. PNG, JPEG, GIF, WebP, AVIF, HEIC/HEIF, BMP,
+  sent as `image/png` is refused by `['image/png']`. The file must also have been sent as the format
+  its bytes are (its `File.type`, and its name's type when known; aliases count), so even `['*/*']`
+  refuses a GIF sent as `image/png` or named `x.html`. Only the head is read, and only for files
+  that passed every other check; a mismatch answers 400. PNG, JPEG, GIF, WebP, AVIF, HEIC/HEIF, BMP,
   TIFF, ICO, PDF, ZIP, GZIP, MP3, MP4/M4A/MOV/3GP, WebM, Matroska, Ogg, WAV, FLAC, WOFF and WOFF2
   are recognized. ZIP-based documents (`.docx`, `.xlsx`, `.odt`, `.epub`) pass when the bytes are a
-  ZIP, which proves the container, not the document. A type with no recognized signature, such
-  as `text/csv`, or a missing `types`, throws when the rule is declared.
+  ZIP, which proves the container, not the document. A type with no recognized signature, such as
+  `text/csv`, or a missing `types`, throws when the rule is declared.
 - **Streaming uploads: `ctx.multipart()` and the `streamFiles` route option.** A multipart body is
   read as it arrives, one part at a time, so large files go to disk or storage without being held in
   memory. Text fields come as `{ kind: 'field', name, value }`; a file comes with its `name`,
   `filename`, `type` and a `stream` of its bytes, plus `part.saveTo(path)` (a `FileSink`; a failed
   upload removes the partly written file), `part.store(disk, key)` for `bunavel/storage` and
-  `part.skip()`. An unread
-  file stream is skipped when the next part is asked for. With `streamFiles: true` on a route with
-  `files`, nothing is parsed before the handler and `ctx.multipart()` checks each file against the
-  route's rules: field, type, extension and count from its headers, `maxSize` while it streams (413
-  as soon as it is passed, and nothing more is read), required files once the body ends. The
-  incremental parser follows RFC 7578 and RFC 2046 and limits parts, text fields, their total size,
-  part headers and the body while streaming; on the bodies browsers and Bun's `FormData` send it
-  parses what Bun's `formData()` does (the docs list where it differs on unusual ones).
-  `content: true` checks a streamed file's first 64 bytes before it is handed out, and the stream
-  still starts with them. The idempotency interceptor's default fingerprint refuses a `streamFiles`
-  route (it would buffer the body): give it `fingerprint: false` or a fingerprint of its own. The
-  buffered `files` option is unchanged.
+  `part.skip()`. An unread file stream is skipped when the next part is asked for. With
+  `streamFiles: true` on a route with `files`, nothing is parsed before the handler and
+  `ctx.multipart()` checks each file against the route's rules: field, type, extension and count
+  from its headers, `maxSize` while it streams (413 as soon as it is passed, and nothing more is
+  read), required files once the body ends. The incremental parser follows RFC 7578 and RFC 2046 and
+  limits parts, text fields, their total size, part headers and the body while streaming; on the
+  bodies browsers and Bun's `FormData` send it parses what Bun's `formData()` does (the docs list
+  where it differs on unusual ones). `content: true` checks a streamed file's first 64 bytes before
+  it is handed out, and the stream still starts with them. The idempotency interceptor's default
+  fingerprint refuses a `streamFiles` route (it would buffer the body): give it `fingerprint: false`
+  or a fingerprint of its own. The buffered `files` option is unchanged.
+- **`allowFields` for the logger: only the fields you list are written.** With
+  `allowFields: ['userId', 'user.id', 'items.*.sku', 'err.code']` every other field is dropped, key
+  and all, from app lines, base fields, bindings, `assign()` fields, access lines and errors' own
+  fields, for every destination. Paths use the `redact` syntax, a path keeps everything under it, and redaction
+  still applies to what is kept. The line's own keys (`time`, `level`, `msg`, `context`,
+  `requestId`, `traceId`, `spanId`) and an error's type, message, stack and causes are always
+  written. The message text isn't scanned, so a value interpolated into it is written (an object
+  passed after the message is written there as its type alone, such as `[User]`); an HTTP access
+  line whose `path` isn't allowed uses the route template in its message instead. An invalid path
+  throws at `forRoot()`.
 - **`@Static()` routes.** A GET route marked `@Static()` runs its handler once, while routes compile,
   and Bun sends the response from native code, with an ETag and 304s, without running JavaScript per
   request. It applies only when nothing else would run on the route (no guards, interceptors,

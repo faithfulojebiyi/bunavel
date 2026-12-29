@@ -12,7 +12,7 @@ import { LEVELS } from '../logger.constants';
 type HttpConfig = NonNullable<ResolvedAccessLog['http']>;
 
 /** The keys an HTTP access line writes itself. */
-const LINE_KEYS = new Set([
+const LINE_KEYS = [
   'method',
   'path',
   'route',
@@ -20,7 +20,9 @@ const LINE_KEYS = new Set([
   'durationMs',
   'bytes',
   'userAgent',
-]);
+] as const;
+
+type LineKey = (typeof LINE_KEYS)[number];
 
 /** The response's Content-Length, when it has one (Bun sets it only when sending, mostly). */
 function bytesOf(result: CallEnd): number | undefined {
@@ -48,13 +50,14 @@ function bytesOf(result: CallEnd): number | undefined {
 export class HttpAccessLog {
   /** Route templates, quoted for JSON once each. */
   private readonly routes = new Map<string, string>();
+  /** Which of the line's keys allowFields lets through: see kept(). */
+  private shown: Record<LineKey, boolean> | undefined;
+  private clashes: boolean | undefined;
 
   constructor(
     private readonly logger: Logger,
     private readonly config: HttpConfig,
   ) {}
-
-  private clashes: boolean | undefined;
 
   /**
    * Whether the logger's base fields use a key the line writes itself (`path`, `status`...):
@@ -62,7 +65,21 @@ export class HttpAccessLog {
    * base field as `_path`. Decided once.
    */
   private baseClashes(): boolean {
-    return (this.clashes ??= Object.keys(this.logger.fields()).some((k) => LINE_KEYS.has(k)));
+    return (this.clashes ??= Object.keys(this.logger.fields()).some((k) =>
+      (LINE_KEYS as readonly string[]).includes(k),
+    ));
+  }
+
+  /** Which of the line's keys `allowFields` lets through (all, without one). Decided once. */
+  private kept(): Record<LineKey, boolean> {
+    if (this.shown) return this.shown;
+
+    const s = this.logger.core.sanitizer;
+    const shown = {} as Record<LineKey, boolean>;
+
+    for (const key of LINE_KEYS) shown[key] = s.allowsField(key);
+
+    return (this.shown = shown);
   }
 
   private quotedRoute(route: string): string {
@@ -98,26 +115,47 @@ export class HttpAccessLog {
     const bytes = config.bytes ? bytesOf(result) : undefined;
     const userAgent = config.userAgent ? details?.userAgent : undefined;
     const err = status >= 500 ? call.error : undefined;
-    const msg = `${method} ${path} ${status} ${duration}ms`;
+    const k = this.kept();
+    // A path allowFields leaves out stays out of the message too: the route template (code,
+    // not the client's text) stands in for it, or nothing when no route matched.
+    const msgPath = k.path ? path : route;
+    const msg =
+      msgPath === undefined
+        ? `${method} ${status} ${duration}ms`
+        : `${method} ${msgPath} ${status} ${duration}ms`;
 
     if (err === undefined && !this.baseClashes() && logger.core.direct(level, call)) {
       // No record and no sanitizer here: the path and user agent (the client's own text) are
       // cut and redacted as a record's would be (a token in a path, credentials in a UA).
-      const cleanPath = logger.core.clean(path);
-      const qPath = quote(cleanPath);
-      let fields = `${logger.fieldsJson()},"method":"${method}","path":${qPath}`;
+      const cleanPath = k.path ? logger.core.clean(path) : undefined;
+      const qPath = cleanPath === undefined ? undefined : quote(cleanPath);
+      let fields = logger.fieldsJson();
 
-      if (showRoute) fields += `,"route":${this.quotedRoute(route)}`;
+      if (k.method) fields += `,"method":"${method}"`;
 
-      fields += `,"status":${status},"durationMs":${duration}`;
+      if (qPath !== undefined) fields += `,"path":${qPath}`;
 
-      if (bytes !== undefined) fields += `,"bytes":${bytes}`;
+      if (showRoute && k.route) fields += `,"route":${this.quotedRoute(route)}`;
 
-      if (userAgent) fields += `,"userAgent":${quote(logger.core.clean(userAgent))}`;
+      if (k.status) fields += `,"status":${status}`;
 
-      const cleanMsg = cleanPath === path ? msg : `${method} ${cleanPath} ${status} ${duration}ms`;
-      // The path needed no escaping, so neither does the message (made of it and numbers).
-      const qMsg = qPath.length === cleanPath.length + 2 ? `"${cleanMsg}"` : quote(cleanMsg);
+      if (k.durationMs) fields += `,"durationMs":${duration}`;
+
+      if (bytes !== undefined && k.bytes) fields += `,"bytes":${bytes}`;
+
+      if (userAgent && k.userAgent) fields += `,"userAgent":${quote(logger.core.clean(userAgent))}`;
+
+      let qMsg: string;
+
+      // The route template in place of the path: cut and redacted as a record's message is.
+      if (cleanPath === undefined) qMsg = quote(logger.core.clean(msg));
+      else {
+        const cleanMsg =
+          cleanPath === path ? msg : `${method} ${cleanPath} ${status} ${duration}ms`;
+
+        // The path needed no escaping, so neither does the message (made of it and numbers).
+        qMsg = qPath!.length === cleanPath.length + 2 ? `"${cleanMsg}"` : quote(cleanMsg);
+      }
 
       logger.core.writeDirect(level, logger.quotedContext(), qMsg, fields, call);
 

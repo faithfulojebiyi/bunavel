@@ -7,7 +7,23 @@ export interface PathNode {
   leaf: boolean;
 }
 
-const node = (): PathNode => ({ children: new Map(), leaf: false });
+/** An empty trie level. */
+export const trieNode = (): PathNode => ({ children: new Map(), leaf: false });
+
+/** Adds `path` to the trie under `root`, its last part marked a leaf. */
+export function addPath(root: PathNode, path: string): void {
+  let at = root;
+
+  for (const part of parsePath(path)) {
+    let next = at.children.get(part);
+
+    if (!next) at.children.set(part, (next = trieNode()));
+
+    at = next;
+  }
+
+  at.leaf = true;
+}
 
 /** `req.headers["x-api-key"]` → `['req', 'headers', 'x-api-key']`. */
 export function parsePath(path: string): string[] {
@@ -30,7 +46,7 @@ const TEXT_CACHE_MAX_LENGTH = 256;
 
 /** Censors configured paths, secret-named keys, and credentials inside texts. */
 export class Redactor {
-  readonly root: PathNode = node();
+  readonly root: PathNode = trieNode();
   readonly censor: string;
   private readonly keys: boolean;
   private readonly messages: boolean;
@@ -42,19 +58,7 @@ export class Redactor {
     this.keys = options.keys;
     this.messages = options.messages;
 
-    for (const path of options.paths) {
-      let at = this.root;
-
-      for (const part of parsePath(path)) {
-        let next = at.children.get(part);
-
-        if (!next) at.children.set(part, (next = node()));
-
-        at = next;
-      }
-
-      at.leaf = true;
-    }
+    for (const path of options.paths) addPath(this.root, path);
   }
 
   /** The trie nodes active under `key`, given the active ones above it (undefined: none). */
