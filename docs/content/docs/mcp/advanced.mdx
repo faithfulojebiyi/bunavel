@@ -11,7 +11,14 @@ returns an interim result with `ctx.inputRequired()`; the client gathers the ans
 them, and the method reads them with `ctx.inputResponse(key)`:
 
 ```ts
-import { type ElicitResult, type McpExecutionContext, McpInput, Tool } from 'bunavel/mcp';
+import {
+  type ElicitResult,
+  ErrorCode,
+  type McpExecutionContext,
+  McpError,
+  McpInput,
+  Tool,
+} from 'bunavel/mcp';
 
 @Tool({ description: 'Book a flight', inputSchema: z.object({ flight: z.string() }) })
 async book({ flight }: { flight: string }, ctx: McpExecutionContext) {
@@ -27,9 +34,12 @@ async book({ flight }: { flight: string }, ctx: McpExecutionContext) {
 
   if (answer.action !== 'accept') return 'Cancelled.';
 
-  const { quotedAt } = ctx.requestState<{ flight: string; quotedAt: number }>()!;
+  // The flight the user confirmed, from the signed state: not the retry's arguments.
+  const quote = ctx.requestState<{ flight: string; quotedAt: number }>();
 
-  return this.bookings.book(flight, answer.content!.seat as string, quotedAt);
+  if (!quote) throw new McpError(ErrorCode.InvalidParams, 'Confirm the booking again');
+
+  return this.bookings.book(quote.flight, answer.content!.seat as string, quote.quotedAt);
 }
 ```
 

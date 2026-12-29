@@ -20,8 +20,9 @@ import {
   visibleSubset,
 } from '../protocol/listen';
 import type { McpDispatcher } from '../protocol/mcp-dispatcher';
+import { serverClosing } from '../protocol/mcp-error';
 import type { McpView } from '../registry/mcp-view';
-import { SERVER_CLOSING } from '../utils/settled-within';
+import { causedByAbort, SERVER_CLOSING, settledUnlessAborted } from '../utils/settled-within';
 import { legacyResourceRequest, type LegacyState } from './stdio-session';
 
 /** What the stdio request handlers share with their McpStdio session. */
@@ -37,9 +38,15 @@ export interface StdioDeps {
   legacy: () => LegacyState;
 }
 
+/** Reports an abandoned view's late failure, unless the abort caused it. */
+const reportUnlessAborted = (deps: StdioDeps, signal: AbortSignal) => (error: unknown) => {
+  if (!causedByAbort(error, signal.reason)) deps.dispatcher.report(error);
+};
+
 /**
- * 2025-era `resources/subscribe` and `resources/unsubscribe`; true when answered. Only URIs
- * this session's view can read (`filter`) are subscribed to.
+ * 2025-era `resources/subscribe` and `resources/unsubscribe`; true when it was one (answered,
+ * or cancelled unanswered: legacyResources answers the server's close). Only URIs this
+ * session's view can read (`filter`) are subscribed to.
  */
 export async function stdioResources(
   deps: StdioDeps,
@@ -52,7 +59,7 @@ export async function stdioResources(
 
   if (method !== 'resources/subscribe' && method !== 'resources/unsubscribe') return false;
 
-  // Cancelled before its turn, or while its view was worked out: no effect, no answer.
+  // Cancelled before its turn, or while its view was worked out: no effect, no answer here.
   if (signal?.aborted) return true;
 
   let view: McpView | undefined;
@@ -60,10 +67,21 @@ export async function stdioResources(
   try {
     // Subscribe resolves the URI (what it reads, and whether it may); unsubscribe drops it as
     // sent, in any spelling, and needs no view.
-    if (method === 'resources/subscribe') view = await deps.dispatcher.view(serving);
+    // A cancel doesn't wait for a slow `filter` (nor do the requests queued behind this one).
+    if (method === 'resources/subscribe') {
+      const viewing = () => deps.dispatcher.view(serving);
+
+      view = await (signal
+        ? settledUnlessAborted(viewing, signal, reportUnlessAborted(deps, signal))
+        : viewing());
+    }
   } catch (error) {
+    // Abandoned on an abort (the filter's own failure, if it comes later, is still reported).
+    if (signal?.aborted && causedByAbort(error, signal.reason)) return true;
+
     deps.dispatcher.report(error);
 
+    // Cancelled meanwhile: a client's cancel gets no answer, the close is answered by the caller.
     if (!signal?.aborted)
       reply(errorMessage(request.id, ErrorCode.InternalError, 'Internal server error'));
 
@@ -97,11 +115,14 @@ export async function stdioListen(
 
   const id = request.id;
   let off: (() => void) | undefined;
+  // Ended (cancelled or closed) while the view is worked out: a slow `filter` isn't waited for.
+  const ended = new AbortController();
 
   const end = (graceful: boolean) => {
     if (deps.listens.get(id) !== end) return;
 
     deps.listens.delete(id);
+    ended.abort();
     off?.();
 
     if (graceful)
@@ -117,10 +138,15 @@ export async function stdioListen(
   try {
     const caps = deps.dispatcher.capabilities(serving);
 
-    view = await deps.dispatcher.view(serving);
+    view = await settledUnlessAborted(
+      () => deps.dispatcher.view(serving),
+      ended.signal,
+      reportUnlessAborted(deps, ended.signal),
+    );
     honored = visibleSubset(honoredSubset(filter, caps), view, serving.authInfo);
   } catch (error) {
-    deps.dispatcher.report(error);
+    if (!(ended.signal.aborted && causedByAbort(error, ended.signal.reason)))
+      deps.dispatcher.report(error);
 
     // Cancelled or closed meanwhile (the id may already be another listen's): no answer.
     if (deps.listens.get(id) !== end) return;
@@ -225,8 +251,9 @@ export async function legacyResources(
 }
 
 /**
- * A request cancelled before it ran (dropped from `inflight`): a client's cancel gets no answer, the server's close does
- * (as a running request's does), so the client isn't left waiting.
+ * A request cancelled before it ran (dropped from `inflight`): a client's cancel gets no
+ * answer, the server's close does (as a running request's does), so the client isn't left
+ * waiting.
  */
 export function answerClosing(
   request: JsonRpcRequest,
@@ -237,7 +264,5 @@ export function answerClosing(
   inflight?.delete(request.id);
 
   if (controller.signal.reason === SERVER_CLOSING)
-    reply(
-      errorMessage(request.id, ErrorCode.InternalError, 'Internal error: the server is closing'),
-    );
+    reply(errorMessage(request.id, ErrorCode.InternalError, serverClosing().message));
 }

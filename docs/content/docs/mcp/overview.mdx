@@ -274,7 +274,7 @@ routes usually works on MCP calls unchanged:
 | `authInfo`                                             | The verified access token, with the `auth` option.                                                                                   |
 | `era`, `protocolVersion`, `transport`                  | `'modern'` or `'legacy'`; the revision, e.g. `2026-07-28`; `'http'` or `'stdio'`.                                                    |
 | `clientInfo`, `clientCapabilities`                     | What the client declared. `clientInfo` is self-reported: show it, don't trust it.                                                    |
-| `signal`, `aborted`, `throwIfAborted()`                | Aborts when the client cancels the request, an interceptor's timeout fires, or `@Timeout` gives up.                                  |
+| `signal`, `aborted`, `throwIfAborted()`                | Aborts when the client cancels or disconnects, a stdio server closes, an interceptor's timeout fires, or `@Timeout` gives up.        |
 | `reportProgress(progress, total?, message?)`           | Sends progress, when the client asked for it.                                                                                        |
 | `log(level, data)`                                     | Sends a log message, when the client asked for logs at that level (deprecated in `2026-07-28`).                                      |
 | `inputRequired()`, `inputResponse()`, `requestState()` | Ask the client for more input: see [Multi round-trip requests](/docs/mcp/advanced#multi-round-trip-requests).                        |
@@ -312,6 +312,28 @@ the text `Forbidden`.
 
 Middleware registered with `app.use()` and module middleware run on the HTTP request before the endpoint,
 so authentication middleware that sets `ctx.user` covers MCP too.
+
+### Cancellation
+
+A request is cancelled when the client sends `notifications/cancelled`, an HTTP client disconnects, or
+the server closes a stdio connection. Its `ctx.signal` aborts, and the error it ends with is the
+cancellation if it is `ctx.signal.reason`, an `AbortError` (a fetch on a controller of the tool's own,
+or a client library's abort error), or an error whose `cause` chain leads to one of those. A cancellation never reaches
+exception filters and isn't reported as unhandled. A cancelled request gets no answer, and one the
+server's close ended is answered `Internal error: the server is closing`. Anything else it throws while
+its result is still awaited, a `TimeoutError` or a bug included, is a failure like any other: its filters
+see it, and it is reported. So an interceptor that wraps a cancellation should keep it as the `cause`,
+and cleanup on abort belongs in a `ctx.signal` listener or a `finally`, not a filter.
+
+With `@CancelOnDisconnect()` on a primitive that has an interceptor (its own or a global one), or an
+interceptor's `next({ signal })` that aborts, the request ends at once without waiting for the method.
+What the method throws after that never reaches filters: the abort reason, or a `DOMException` named
+`AbortError` or `TimeoutError`, is dropped, and anything else is reported as a late failure (over HTTP
+to `onUnhandledError`, over stdio to the log).
+
+A slow `filter` or `instructions` option isn't waited for once the request is cancelled, and neither
+starts for a request that already is. A failure either throws after that is still reported, unless the
+abort caused it.
 
 ## Testing
 

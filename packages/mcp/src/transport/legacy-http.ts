@@ -161,9 +161,11 @@ export async function serveLegacy(
     const serving = servingOf(http, request, authInfo);
     const viewed = await viewOrFail(handler.dispatcher, serving, request.id);
 
-    // A batch is answered with an array, even with one error in it.
+    // A batch is answered with an array, every request in it answered with the error.
     if ('error' in viewed)
-      return Response.json(Array.isArray(body) ? [viewed.error] : viewed.error);
+      return Response.json(
+        Array.isArray(body) ? requests.map((r) => ({ ...viewed.error, id: r.id })) : viewed.error,
+      );
 
     const { view } = viewed;
 

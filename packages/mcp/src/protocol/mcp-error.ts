@@ -1,3 +1,4 @@
+import { SERVER_CLOSING } from '../utils/settled-within';
 import { ErrorCode } from './error-codes';
 
 /**
@@ -25,6 +26,20 @@ export class McpError extends Error {
       ...(this.data !== undefined && { data: this.data }),
     };
   }
+}
+
+/** The answer to a request the server's close cancelled before it ran (caused by the close). */
+export function serverClosing(): McpError {
+  const error = new McpError(ErrorCode.InternalError, 'Internal error: the server is closing');
+
+  error.cause = SERVER_CLOSING;
+
+  return error;
+}
+
+/** Whether `error` is serverClosing()'s: answered as a JSON-RPC error by every method. */
+export function isServerClosing(error: unknown): boolean {
+  return error instanceof McpError && error.cause === SERVER_CLOSING;
 }
 
 /** The spec's resource-not-found error: invalid params, with the URI as data. */

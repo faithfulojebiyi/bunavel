@@ -14,6 +14,7 @@ import { errorMessage } from '../protocol/jsonrpc';
 import type { McpDispatcher } from '../protocol/mcp-dispatcher';
 import { McpError } from '../protocol/mcp-error';
 import type { McpView } from '../registry/mcp-view';
+import { causedByAbort, settledUnlessAborted } from '../utils/settled-within';
 
 export interface CallInit {
   serving: McpServing;
@@ -53,7 +54,11 @@ export async function respond(
     if (error instanceof McpError)
       return errorMessage(call.id, error.code, error.message, error.data);
 
-    dispatcher.report(error, call.serving.http, call.signal.aborted);
+    dispatcher.report(
+      error,
+      call.serving.http,
+      call.signal.aborted && causedByAbort(error, call.signal.reason),
+    );
 
     return errorMessage(call.id, ErrorCode.InternalError, INTERNAL_ERROR_MESSAGE);
   }
@@ -72,16 +77,30 @@ export function statusOf(message: JsonObject, modern: boolean): number {
   return 200;
 }
 
-/** `serving`'s view, or the JSON-RPC error answering `id` when the `filter` option throws. */
+/**
+ * `serving`'s view, or the JSON-RPC error answering `id` when the `filter` option throws. A
+ * client that disconnects meanwhile isn't kept waiting on a slow `filter`.
+ */
 export async function viewOrFail(
   dispatcher: McpDispatcher,
   serving: McpServing,
   id: JsonRpcRequest['id'],
 ): Promise<{ view: McpView } | { error: JsonObject }> {
+  const gone = serving.http?.req.signal;
+
   try {
-    return { view: await dispatcher.view(serving) };
+    const viewing = () => dispatcher.view(serving);
+
+    // The filter's own failure after the client left, unless the leaving caused it.
+    const late = (error: unknown) => {
+      if (!causedByAbort(error, gone?.reason)) dispatcher.report(error, serving.http);
+    };
+
+    return { view: await (gone ? settledUnlessAborted(viewing, gone, late) : viewing()) };
   } catch (error) {
-    dispatcher.report(error, serving.http);
+    // The client left: nobody reads the answer, and there is no failure to report.
+    if (!(gone?.aborted && causedByAbort(error, gone.reason)))
+      dispatcher.report(error, serving.http);
 
     return { error: errorMessage(id, ErrorCode.InternalError, INTERNAL_ERROR_MESSAGE) };
   }

@@ -1,5 +1,7 @@
 import type { McpStep } from '../execution/compile-primitive';
 import type { McpExecutionContext } from '../execution/mcp-execution-context';
+import { serverClosing } from '../protocol/mcp-error';
+import { SERVER_CLOSING, settledUnlessAborted } from '../utils/settled-within';
 
 /**
  * The lifecycle hooks of enhancers first built after boot (for a primitive McpRegistry got
@@ -59,20 +61,11 @@ export function after(ready: Promise<void>, step: McpStep): McpStep {
   );
 
   return async (ctx: McpExecutionContext) => {
-    if (!done) await settledUnlessAborted(ready, ctx.signal);
+    if (!done)
+      await settledUnlessAborted(() => ready, ctx.signal).catch((error: unknown) => {
+        throw error === SERVER_CLOSING ? serverClosing() : error;
+      });
 
     return step(ctx);
   };
-}
-
-function settledUnlessAborted(ready: Promise<void>, signal: AbortSignal): Promise<void> {
-  if (signal.aborted) return Promise.reject(signal.reason);
-
-  const { promise, resolve, reject } = Promise.withResolvers<void>();
-  const abort = () => reject(signal.reason);
-
-  signal.addEventListener('abort', abort, { once: true });
-  ready.then(resolve, reject).finally(() => signal.removeEventListener('abort', abort));
-
-  return promise;
 }

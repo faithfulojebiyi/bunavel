@@ -97,17 +97,22 @@ export class McpRegistry extends PrimitiveStore {
 
     this.scoped = explored.scoped;
 
-    for (const entry of explored.entries) this.add(entry);
-
-    // Every one is compiled, so one bad registration doesn't hide the others' errors.
+    // Every explored primitive is added and every registration compiled, so one clash or bad
+    // registration doesn't hide the others' errors (a decorated primitive that fails to compile
+    // fails explore() itself, first).
     const failures: unknown[] = [];
 
-    for (const pending of this.pending.splice(0))
+    const attempt = (work: () => void) => {
       try {
-        pending.compile();
+        work();
       } catch (error) {
         failures.push(error);
       }
+    };
+
+    for (const entry of explored.entries) attempt(() => this.add(entry));
+
+    for (const pending of this.pending.splice(0)) attempt(pending.compile);
 
     for (const error of failures.slice(1)) this.logger.error('MCP registration failed', error);
 

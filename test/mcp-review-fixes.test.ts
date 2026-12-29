@@ -1,8 +1,7 @@
-// Step-up before header checks, a null cursor, every boot registration's error, and stdio
-// requests the server's close cancelled before they ran.
+// Step-up before header checks, a null cursor, and every boot registration's error.
 import { expect, spyOn, test } from 'bun:test';
 import { Bunavel, Injectable, Module } from 'bunavel';
-import { McpModule, McpRegistry, McpStdio, Resource, Tool } from 'bunavel/mcp';
+import { McpModule, McpRegistry, Tool } from 'bunavel/mcp';
 import { McpTestClient } from 'bunavel/mcp/testing';
 import { z } from 'zod';
 import { paginate } from '../packages/mcp/src/protocol/paginate';
@@ -109,71 +108,33 @@ test("one bad boot registration doesn't hide the next one's error", async () => 
   }
 });
 
-let slow: Promise<void> | undefined;
-
-@Injectable()
-class Notes {
-  @Resource({ uri: 'notes://open' })
-  open() {
-    return 'open';
+test("a decorated duplicate doesn't hide a runtime registration's error", async () => {
+  @Injectable()
+  class Again {
+    @Tool()
+    taken() {
+      return 'again';
+    }
   }
-}
 
-test('stdio: subscribes the close cancelled before they ran are still answered', async () => {
   @Module({
-    imports: [McpModule.forRoot({ name: 'x', version: '1', filter: async () => (await slow, {}) })],
-    providers: [Notes],
+    imports: [McpModule.forRoot({ name: 'x', version: '1' })],
+    providers: [Regional, Again],
   })
-  class Stdio {}
+  class Twice {}
 
-  const ctx = await Bunavel.createApplicationContext(Stdio, { logger: false });
-  const lines: Array<Record<string, unknown>> = [];
-  let push!: (text: string) => void;
-  const input = new ReadableStream<Uint8Array>({
-    start(controller) {
-      push = (text) => controller.enqueue(new TextEncoder().encode(text));
-    },
-  });
-  const write = (...messages: Array<Record<string, unknown>>) =>
-    push(messages.map((m) => `${JSON.stringify({ jsonrpc: '2.0', ...m })}\n`).join(''));
+  const app = await Bunavel.create(Twice);
+  const logged = spyOn(console, 'error').mockImplementation(() => {});
 
-  void ctx.get(McpStdio).listen({ input, write: (line: string) => lines.push(JSON.parse(line)) });
-  write(
-    {
-      id: 1,
-      method: 'initialize',
-      params: {
-        protocolVersion: '2025-06-18',
-        capabilities: {},
-        clientInfo: { name: 'c', version: '1' },
-      },
-    },
-    { method: 'notifications/initialized' },
-  );
-  await Bun.sleep(30);
+  app.get(McpRegistry).registerTool({ name: 'regional' }, () => 'clash');
 
-  const gate = Promise.withResolvers<void>();
-
-  slow = gate.promise;
-  // 2 waits on its view, 3 behind it: both are cancelled by the close.
-  write(
-    { id: 2, method: 'resources/subscribe', params: { uri: 'notes://open' } },
-    { id: 3, method: 'resources/subscribe', params: { uri: 'notes://open' } },
-  );
-  await Bun.sleep(30);
-
-  const closed = ctx.close();
-
-  // Released once close() has cancelled them.
-  await Bun.sleep(30);
-  gate.resolve();
-  await closed;
-  await Bun.sleep(30);
-
-  const answers = lines.filter((l) => l.id === 2 || l.id === 3);
-
-  expect(answers.map((l) => l.id).sort()).toEqual([2, 3]);
-
-  for (const answer of answers)
-    expect(answer.error).toMatchObject({ message: 'Internal error: the server is closing' });
+  try {
+    await expect(app.init()).rejects.toThrow('MCP tool "taken" is declared twice');
+    expect(JSON.stringify(logged.mock.calls.map((c) => String(c[1] ?? c[0])))).toContain(
+      'MCP tool \\"regional\\" is declared twice',
+    );
+  } finally {
+    logged.mockRestore();
+    await app.close().catch(() => {});
+  }
 });

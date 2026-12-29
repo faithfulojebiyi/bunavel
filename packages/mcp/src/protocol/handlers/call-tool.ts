@@ -5,7 +5,7 @@ import type { McpView } from '../../registry/mcp-view';
 import { runSchema } from '../../utils/prepare-schema';
 import { ErrorCode } from '../error-codes';
 import { toolErrorText } from '../map-error';
-import { McpError } from '../mcp-error';
+import { isServerClosing, McpError } from '../mcp-error';
 import {
   isInputRequired,
   toCallToolResult,
@@ -82,6 +82,9 @@ export async function callTool(
 
     return project(result, modern, entry.wrapsLegacyOutput);
   } catch (error) {
+    // The server's close: the same JSON-RPC error whether it came before or during the pipeline.
+    if (isServerClosing(error)) throw error;
+
     if (
       modern &&
       error instanceof McpError &&

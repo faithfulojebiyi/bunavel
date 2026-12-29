@@ -152,7 +152,8 @@ export class McpHttpHandler {
 
     const { view } = viewed;
 
-    // Scopes first: a token that lacks them gets the step-up challenge, whatever its headers.
+    // Scopes before Mcp-Param-* headers: a token that lacks them gets the step-up challenge, not
+    // a header mismatch (the standard headers were checked before the view).
     const challenge = this.gate.scopeChallenge(authInfo, scopesFor(view, request));
 
     if (challenge) return challenge;

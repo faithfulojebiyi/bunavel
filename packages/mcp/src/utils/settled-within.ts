@@ -44,3 +44,62 @@ export function serially(): <T>(task: () => Promise<T>, signal: AbortSignal) => 
     return run;
   };
 }
+
+/**
+ * The outcome of the work `start` begins, or a rejection with the signal's reason as soon as
+ * it aborts; an already-aborted signal doesn't start it. A failure of the work after the abort
+ * won goes to `late` (dropped without one), never unhandled.
+ */
+export function settledUnlessAborted<T>(
+  start: () => T | Promise<T>,
+  signal: AbortSignal,
+  late: (error: unknown) => void = () => {},
+): Promise<T> {
+  // A reporter that throws (an app's onUnhandledError) has nobody to throw to here.
+  const report = (error: unknown) => {
+    try {
+      late(error);
+    } catch {
+      // Dropped: the work was abandoned and its failure already passed to `late`.
+    }
+  };
+
+  if (signal.aborted) return Promise.reject(signal.reason);
+
+  const work = Promise.try(start);
+
+  const { promise, resolve, reject } = Promise.withResolvers<T>();
+  let abandoned = false;
+
+  const abort = () => {
+    abandoned = true;
+    reject(signal.reason);
+  };
+
+  signal.addEventListener('abort', abort, { once: true });
+  work
+    .then(resolve, (error: unknown) => (abandoned ? report(error) : reject(error)))
+    .finally(() => signal.removeEventListener('abort', abort));
+
+  return promise;
+}
+
+/**
+ * Whether `error`, thrown once `reason` aborted the call, is that cancellation: the reason
+ * itself, an AbortError (work aborted through a controller of its own, or a client library's
+ * own abort error, thrown without the reason), or an error caused (through `cause`) by either, as an interceptor wrapping a
+ * cancellation throws. A TimeoutError (a fetch's own deadline) is a failure of its own.
+ */
+export function causedByAbort(error: unknown, reason: unknown): boolean {
+  let current = error;
+
+  for (let depth = 0; depth < 8 && current !== undefined && current !== null; depth++) {
+    if (current === reason) return true;
+
+    if (current instanceof Error && current.name === 'AbortError') return true;
+
+    current = (current as { cause?: unknown }).cause;
+  }
+
+  return false;
+}

@@ -1,6 +1,8 @@
 import type { InterceptorNext } from '@bunavel/core';
 import { createFilterSelector, isThenable, nextOf } from '@bunavel/core/internal';
 import { ForbiddenException, ServiceUnavailableException } from '@bunavel/http';
+import { serverClosing } from '../protocol/mcp-error';
+import { causedByAbort, SERVER_CLOSING } from '../utils/settled-within';
 import type { McpExecutionContext } from './mcp-execution-context';
 
 export interface McpGuard {
@@ -53,7 +55,24 @@ function runGuards(
   return next(ctx);
 }
 
+/**
+ * Whether `error` is the call's own cancellation (a client's cancel or disconnect, the
+ * server's close), or caused by it: no exception filter sees that and no result stands in for
+ * it. Any other error, even from a cancelled call, is a real failure and goes to the filters
+ * and the log as usual. An interceptor's own aborted `next({ signal })` attempt doesn't
+ * cancel the call: its error reaches the filters.
+ */
+const cancellation = (error: unknown, ctx: McpExecutionContext) =>
+  ctx._baseSignal.aborted && causedByAbort(error, ctx._baseSignal.reason);
+
+/** A cancellation, as answered: the server's close is always `serverClosing()`. */
+function cancelledError(error: unknown, ctx: McpExecutionContext): unknown {
+  return ctx._baseSignal.reason === SERVER_CLOSING ? serverClosing() : error;
+}
+
 function throwAbort(error: unknown, ctx: McpExecutionContext): never {
+  if (cancellation(error, ctx)) throw error;
+
   if (error instanceof DOMException && ctx._call?.isAbortReason(error) === true)
     throw new ServiceUnavailableException('The operation was aborted', { cause: error });
 
@@ -62,26 +81,29 @@ function throwAbort(error: unknown, ctx: McpExecutionContext): never {
 
 /**
  * One function per primitive, built at boot, in the order HTTP routes use: guards →
- * interceptors → argument validation → method. Stages it doesn't use are absent; with none, it is the method call.
+ * interceptors → argument validation → method. Stages it doesn't use are absent; abort
+ * checkpoints before validation, the method and each interceptor are always there.
  * An error goes to the first filter whose @Catch() matches; what the filter returns is the
  * primitive's value, unless it is an Error, which is thrown on.
  */
 export function compilePrimitive(input: CompilePrimitiveInput): McpStep {
   const { guards, interceptors, filters } = input;
   const method = input.call;
-  // Arguments are validated last, right before the method, as route pipes run.
-  let run: McpStep = (ctx) => (ctx._prepare ? ctx._prepare().then(() => method(ctx)) : method(ctx));
 
-  if (guards.length > 0 || interceptors.length > 0) {
-    // A checkpoint before the method: a call aborted while a stage ran stops here.
-    const call = run;
+  // Arguments are validated last, right before the method, as route pipes run. A checkpoint
+  // before each: a call cancelled while anything ran before it (the `filter`, a guard, an
+  // interceptor, async validation) stops here, so a cancelled call never reaches its method.
+  const checked: McpStep = (ctx) => {
+    ctx.throwIfAborted();
 
-    run = (ctx) => {
-      ctx.throwIfAborted();
+    return method(ctx);
+  };
 
-      return call(ctx);
-    };
-  }
+  let run: McpStep = (ctx) => {
+    ctx.throwIfAborted();
+
+    return ctx._prepare ? ctx._prepare().then(() => checked(ctx)) : checked(ctx);
+  };
 
   for (let i = interceptors.length - 1; i >= 0; i--) {
     const interceptor = interceptors[i]!;
@@ -117,12 +139,12 @@ export function compilePrimitive(input: CompilePrimitiveInput): McpStep {
     };
   }
 
-  if (filters.length === 0) return run;
-
-  const select = createFilterSelector(filters);
+  const select = filters.length > 0 ? createFilterSelector(filters) : undefined;
 
   const handle = (error: unknown, ctx: McpExecutionContext): unknown => {
-    const entry = select(error);
+    if (cancellation(error, ctx)) throw cancelledError(error, ctx);
+
+    const entry = select?.(error);
 
     if (!entry) throw error;
 

@@ -25,8 +25,9 @@ import { complete } from './handlers/complete';
 import { CACHE_HINT, type DispatchDeps } from './handlers/dispatch-deps';
 import { getPrompt } from './handlers/get-prompt';
 import { readResource } from './handlers/read-resource';
-import { McpError } from './mcp-error';
+import { McpError, serverClosing } from './mcp-error';
 import { paginate } from './paginate';
+import { causedByAbort, SERVER_CLOSING, settledUnlessAborted } from '../utils/settled-within';
 
 const CACHEABLE = new Set([
   'server/discover',
@@ -105,8 +106,10 @@ export class McpDispatcher {
     const http = call.serving.http;
 
     return {
-      // A cancelled call's abort or timeout is expected: logged, not an unhandled error.
-      report: (error) => this.report(error, http, call.signal.aborted),
+      // A cancelled call's abort or timeout is expected: logged, not an unhandled error. A real
+      // failure of a cancelled call is reported as any other.
+      report: (error) =>
+        this.report(error, http, call.signal.aborted && causedByAbort(error, call.signal.reason)),
       map: (error) => {
         if (!http) return undefined;
 
@@ -130,9 +133,28 @@ export class McpDispatcher {
    * `serverInfo`). Throws an McpError for an error response.
    */
   async handle(call: McpCall, view?: McpView): Promise<JsonObject> {
-    const result = await this.dispatch(call, view ?? (await this.view(call.serving)));
+    const result = await this.dispatch(call, view ?? (await this.viewUnlessAborted(call)));
 
     return call.serving.era === 'modern' ? this.frameModern(call.method, result) : result;
+  }
+
+  /** The call's view; a cancel or the server's close doesn't wait for a slow `filter`. */
+  private viewUnlessAborted(call: McpCall): Promise<McpView> {
+    return this.unlessAborted(() => this.view(call.serving), call);
+  }
+
+  /** `work`, unless the call is cancelled first (the server's close as serverClosing()). */
+  private async unlessAborted<T>(start: () => T | Promise<T>, call: McpCall): Promise<T> {
+    try {
+      // A late failure the cancel didn't cause is reported as the call's (HTTP: onUnhandledError).
+      const late = (error: unknown) => {
+        if (!causedByAbort(error, call.signal.reason)) this.report(error, call.serving.http);
+      };
+
+      return await settledUnlessAborted(start, call.signal, late);
+    } catch (error) {
+      throw error === SERVER_CLOSING ? serverClosing() : error;
+    }
   }
 
   private async dispatch(call: McpCall, view: McpView): Promise<JsonObject> {
@@ -161,7 +183,7 @@ export class McpDispatcher {
         return {
           supportedVersions: [...MODERN_VERSIONS],
           capabilities: caps,
-          ...(await this.instructions(serving)),
+          ...(await this.instructions(call)),
         };
 
       case 'initialize': {
@@ -176,7 +198,7 @@ export class McpDispatcher {
               : LEGACY_VERSIONS[0]!,
           capabilities: caps,
           serverInfo: this.serverInfo,
-          ...(await this.instructions(serving)),
+          ...(await this.instructions(call)),
         };
       }
 
@@ -229,9 +251,13 @@ export class McpDispatcher {
     throw new McpError(ErrorCode.MethodNotFound, 'Method not found');
   }
 
-  private async instructions(serving: McpServing): Promise<{ instructions?: string }> {
+  /** The `instructions` option; a cancel or the server's close doesn't wait for a slow one. */
+  private async instructions(call: McpCall): Promise<{ instructions?: string }> {
     const option = this.options.instructions;
-    const text = typeof option === 'function' ? await option(serving) : option;
+    const text =
+      typeof option === 'function'
+        ? await this.unlessAborted(() => option(call.serving), call)
+        : option;
 
     return text === undefined ? {} : { instructions: text };
   }
