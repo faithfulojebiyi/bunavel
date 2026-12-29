@@ -94,14 +94,16 @@ costs nothing when the first validation passes.
 
 ## Errors
 
-The upload is checked before your handler runs, and every problem is reported at once.
+The upload is checked before your handler runs, and every problem is reported at once. The
+[content check](#checking-the-content) runs only once the other checks pass, so its issues come in a
+second response if there were others.
 
-| Problem                                                                                                                                                            | Status |
-| ------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------ |
-| A file over `maxSize`, more than `maxCount` files, a body over the limit                                                                                           | 413    |
-| A missing required file, fewer than `minCount`, two files where one is expected, a file under an undeclared field, text in a file field, a wrong type or extension | 400    |
-| A body that is not multipart                                                                                                                                       | 415    |
-| A malformed multipart body                                                                                                                                         | 400    |
+| Problem                                                                                                                                                                                        | Status |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------ |
+| A file over `maxSize`, more than `maxCount` files, a body over the limit                                                                                                                       | 413    |
+| A missing required file, fewer than `minCount`, two files where one is expected, a file under an undeclared field, text in a file field, a wrong type or extension, content that doesn't match | 400    |
+| A body that is not multipart                                                                                                                                                                   | 415    |
+| A malformed multipart body                                                                                                                                                                     | 400    |
 
 400 responses list every issue as `{ in: 'files', path, message }`.
 
@@ -122,8 +124,74 @@ The upload is checked before your handler runs, and every problem is reported at
 with no type. Parameters such as `;charset=utf-8` are ignored. `extensions` matches the name's extension, with or without the dot,
 case-insensitive.
 
-Neither option proves what the bytes are. When it matters, check the content itself (magic bytes, an
-image decoder).
+Neither option proves what the bytes are. `content: true` checks those too.
+
+## Checking the content
+
+With `content: true`, each file's leading bytes (its magic number) must identify a type that
+`types` accepts. Only the first 64 bytes are read, and only for files that passed every other
+check:
+
+```ts title="src/users/dto/avatar.dto.ts"
+export const AvatarFiles = {
+  avatar: UploadedFile({ maxSize: '2mb', types: ['image/png', 'image/jpeg'], content: true }),
+};
+```
+
+A JPEG named `photo.png` and sent as `image/png` passes the type and extension checks, then is
+refused here: `File content is 'image/jpeg', which is not accepted (expected image/png, image/jpeg)`.
+Text renamed to `.png`, a file shorter than any signature and an empty file match no known type and
+are refused too. Each mismatch is a 400 issue under the file's field.
+
+The file must also have been sent as the format its bytes are. Its `File.type`, and the type of its
+name's extension when Bun knows it, must each be one of the types the bytes identify, so even
+`'image/*'` refuses a GIF named `x.png` or sent as `image/png`:
+`File content is 'image/gif', but it was sent as 'image/png'`. That holds for types without a
+signature too: GIF bytes sent as `evil.html` (`text/html`), or PNG bytes named `x.svg`, are refused.
+Aliases count as the same format, ZIP bytes match every ZIP-based type, and a generic MP4 matches
+the MP4, M4A and M4V types. No type, or `application/octet-stream`, claims nothing: the bytes alone
+decide.
+
+`types: ['*/*']` with `content: true` accepts any recognized format, as long as the file was sent as
+that format; a family such as `'application/*'` accepts the recognized formats in it (PDF, ZIP and
+ZIP-based documents, GZIP, Ogg).
+
+The formats recognized:
+
+| Format                    | Types                                                                                                                                                                             |
+| ------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| PNG, JPEG, GIF, WebP      | `image/png` (`image/x-png`), `image/jpeg` (`image/jpg`, `image/pjpeg`), `image/gif`, `image/webp`                                                                                 |
+| AVIF, HEIC, HEIF          | `image/avif`, `image/heic`, `image/heif`                                                                                                                                          |
+| BMP, TIFF, ICO            | `image/bmp` (`image/x-ms-bmp`, `image/x-bmp`), `image/tiff`, `image/x-icon` (`image/vnd.microsoft.icon`)                                                                          |
+| PDF                       | `application/pdf`                                                                                                                                                                 |
+| ZIP and ZIP-based formats | `application/zip` (`application/x-zip-compressed`), `.docx`, `.xlsx`, `.pptx`, `.odt`, `.ods`, `.odp`, `.epub`, `.jar` types                                                      |
+| GZIP                      | `application/gzip` (`application/x-gzip`)                                                                                                                                         |
+| MP3, WAV, FLAC, Ogg       | `audio/mpeg` (`audio/mp3`), `audio/wav` (`audio/x-wav`, `audio/wave`, `audio/vnd.wave`), `audio/flac` (`audio/x-flac`), `audio/ogg`, `video/ogg`, `application/ogg`, `audio/opus` |
+| MP4, M4A, M4V, MOV, 3GP   | `video/mp4`, `audio/mp4` (`audio/x-m4a`, `audio/m4a`), `video/x-m4v`, `video/quicktime`, `video/3gpp` (`audio/3gpp`), `video/3gpp2` (`audio/3gpp2`)                               |
+| WebM, Matroska            | `video/webm`, `audio/webm`, `video/x-matroska`, `audio/x-matroska`                                                                                                                |
+| WOFF, WOFF2               | `font/woff` (`application/font-woff`, `application/x-font-woff`), `font/woff2`                                                                                                    |
+
+Common aliases (in parentheses) are accepted as the same format, so the types Bun gives a file
+from its extension work. A file sent as a type not in this table, such as `image/x-adobe-dng` for a
+TIFF-based raw photo, is refused even under a family like `'image/*'`, because its bytes identify a
+different type.
+
+Some limits are worth knowing:
+
+- **Only the formats above can be listed.** Text formats (`text/plain`, `text/csv`,
+  `application/json`, `image/svg+xml`) have no signature, and binary ones such as `audio/aac` or
+  `application/msword` have none bunavel recognizes, so `content: true` with such a type, or with a
+  family that has no recognized member such as `'text/*'`, throws when the rule is declared. Check
+  those by parsing them in the handler.
+- **MP3 without an ID3 tag is a weak signal.** It is recognized by a four-byte MPEG frame header,
+  checked field by field, which other bytes can still resemble by chance.
+- **ZIP-based documents are checked as ZIPs.** A `.docx`, `.xlsx`, `.odt` or `.epub` is a ZIP
+  archive, so its type passes when the bytes are a ZIP. That proves a ZIP container, not a valid
+  document: any ZIP sent as `.docx` passes.
+- **A signature is a header, not the whole file.** It doesn't prove the rest of the file is well
+  formed or safe to open. Decode or re-encode an image (or scan the file) when that matters.
+
+`content: true` needs `types`: without them it throws when the rule is declared.
 
 ## Body size limits
 
@@ -170,9 +238,10 @@ some code read `ctx.req` directly and the body is gone.
 | `maxSize`    | `Size`              |         | Largest accepted file. A bigger one answers 413.                                       |
 | `types`      | `readonly string[]` |         | Accepted MIME types, exact or by family (`'image/*'`).                                 |
 | `extensions` | `readonly string[]` |         | Accepted extensions, with or without the dot, case-insensitive.                        |
+| `content`    | `boolean`           | `false` | When true, the file's leading bytes must identify an accepted type. Needs `types`.     |
 | `optional`   | `boolean`           | `false` | When true, `ctx.files.x` is `File \| undefined`; otherwise a missing file answers 400. |
 
-`UploadedFiles(options)` takes `maxSize`, `types` and `extensions`, plus:
+`UploadedFiles(options)` takes `maxSize`, `types`, `extensions` and `content`, plus:
 
 | Option     | Type     | Default | Description                              |
 | ---------- | -------- | ------- | ---------------------------------------- |

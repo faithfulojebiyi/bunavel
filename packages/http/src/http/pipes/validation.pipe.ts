@@ -6,6 +6,7 @@ import { HttpException } from '../exceptions/http.exception';
 import { validationMessage } from '../exceptions/validation-messages';
 import { ValidationException, type ValidationIssue } from '../exceptions/validation.exception';
 import type { RouteSchemas } from '../interfaces/route-schemas.interface';
+import { checkContent } from '../upload/check-content';
 import { extractUpload, isMultipart, malformedMultipart } from '../upload/extract-upload';
 
 // ---------------------------------------------------------------- validation
@@ -140,6 +141,9 @@ export function withValidation(schemas: RouteSchemas, next: Step): Step {
           ctx.files = upload.files;
           // The text fields are the body, validated next when the route has a body schema.
           ctx.body = upload.fields;
+
+          // Only files that passed every check above have their leading bytes read.
+          return checkContent(upload.files, files);
         });
     });
   }

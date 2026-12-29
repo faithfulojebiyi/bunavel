@@ -10,6 +10,16 @@ minor release may include breaking changes.
 
 ### Added
 
+- **`content` option for `UploadedFile()` and `UploadedFiles()`.** With `content: true`, each file's
+  first 64 bytes must be the signature of a type its `types` accepts, so a JPEG named `x.png` and
+  sent as `image/png` is refused by `['image/png']`. The file must also have been sent as the
+  format its bytes are (its `File.type`, and its name's type when known; aliases count), so even
+  `['*/*']` refuses a GIF sent as `image/png` or named `x.html`. Only the head is read, and only for files that
+  passed every other check; a mismatch answers 400. PNG, JPEG, GIF, WebP, AVIF, HEIC/HEIF, BMP,
+  TIFF, ICO, PDF, ZIP, GZIP, MP3, MP4/M4A/MOV/3GP, WebM, Matroska, Ogg, WAV, FLAC, WOFF and WOFF2
+  are recognized. ZIP-based documents (`.docx`, `.xlsx`, `.odt`, `.epub`) pass when the bytes are a
+  ZIP, which proves the container, not the document. A type with no recognized signature, such
+  as `text/csv`, or a missing `types`, throws when the rule is declared.
 - **`@Static()` routes.** A GET route marked `@Static()` runs its handler once, while routes compile,
   and Bun sends the response from native code, with an ETag and 304s, without running JavaScript per
   request. It applies only when nothing else would run on the route (no guards, interceptors,

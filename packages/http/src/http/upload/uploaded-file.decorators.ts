@@ -1,3 +1,4 @@
+import { assertIdentifiable } from './check-content';
 import { parseSize } from './parse-size';
 import type {
   FileOptions,
@@ -60,7 +61,12 @@ function baseRule(options: FileOptions | undefined, where: string) {
     return `.${ext}`;
   });
 
+  const content = options?.content === true;
+
+  if (content) assertIdentifiable(types, where);
+
   return {
+    content,
     maxSize: options?.maxSize === undefined ? undefined : parseSize(options.maxSize, where),
     types,
     extensions,

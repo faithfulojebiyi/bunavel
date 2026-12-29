@@ -12,7 +12,8 @@ const isEmptyPart = (file: File): boolean => file.size === 0 && !file.name;
 /**
  * Splits a parsed multipart body into the declared files (validated against their rules) and
  * the text fields (a repeated field becomes an array). Size and count violations answer 413;
- * a missing, unexpected or wrongly typed file answers 400 with every issue listed.
+ * a missing, unexpected or wrongly typed file answers 400 with every issue listed. The bytes of a
+ * `content: true` rule's files are checked afterwards, by `checkContent()`.
  */
 export function extractUpload(
   form: RequestFormData,
@@ -116,7 +117,7 @@ export function extractUpload(
   return { files, fields };
 }
 
-const essence = (type: string): string => type.split(';', 1)[0]!.trim().toLowerCase();
+export const essence = (type: string): string => type.split(';', 1)[0]!.trim().toLowerCase();
 
 /** What may be looked up as an extension: Bun.file() throws ENAMETOOLONG on a huge one. */
 const LOOKUP_EXTENSION = /^\.[a-z0-9]{1,16}$/i;
@@ -125,7 +126,7 @@ const LOOKUP_EXTENSION = /^\.[a-z0-9]{1,16}$/i;
  * The type of a file name's extension, when Bun knows it (`x.pdf`: application/pdf); '' for
  * no extension or one it doesn't know.
  */
-function typeOfName(name: string): string {
+export function typeOfName(name: string): string {
   const ext = extensionOf(name);
   const type = LOOKUP_EXTENSION.test(ext) ? essence(Bun.file(`x${ext}`).type) : '';
 
@@ -147,7 +148,7 @@ function refusedType(types: readonly string[], file: File): string | undefined {
   return byName && !accepted(byName) ? byName : undefined;
 }
 
-function typeMatches(pattern: string, type: string): boolean {
+export function typeMatches(pattern: string, type: string): boolean {
   if (pattern === '*/*') return true;
 
   const actual = essence(type);

@@ -1637,5 +1637,5 @@ data
   afterwards: [File storage](/docs/application/file-storage).
 - Replace operator-issued tokens with sign-up and sign-in:
   [Authentication](/docs/security/authentication).
-- Check what the bytes really are (magic numbers, an image decoder) before accepting a file type:
-  [File upload](/docs/http/file-upload#types-and-extensions).
+- Accept only some formats, and check that the bytes match with `content: true`:
+  [File upload](/docs/http/file-upload#checking-the-content).

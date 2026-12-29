@@ -19,9 +19,27 @@ export interface FileOptions {
    *   by `image/*`. A name without an extension, or with one Bun doesn't know, checks only the
    *   first: `x.phtml` sent as `image/png` passes `image/*`, so list `extensions` too.
    *
-   * Neither proves what the bytes are. Anything else answers 400.
+   * Neither proves what the bytes are; `content: true` checks them too. Anything else answers 400.
    */
   types?: readonly string[];
+  /**
+   * Default false. When true, each file's first 64 bytes (only those are read) must be the
+   * signature of a type `types` accepts: a JPEG named `x.png` and sent as `image/png` is refused by
+   * `['image/png']`, as are bytes that match no known signature. The file must have been sent as
+   * that format: `File.type`, and the name's type when Bun knows the extension, must each be a type
+   * the bytes identify (aliases count; no type or `application/octet-stream` claims nothing). So a
+   * GIF sent as `image/png`, or as `x.html`, is refused even by the full wildcard. Checked
+   * after every other rule, only for files that passed them; a mismatch answers 400.
+   *
+   * Needs `types`, and each listed type must be one a signature identifies: PNG, JPEG, GIF, WebP,
+   * AVIF, HEIC/HEIF, BMP, TIFF, ICO, PDF, ZIP, GZIP, MP3, MP4/M4A/M4V, MOV, 3GP, WebM, Matroska,
+   * Ogg, WAV, FLAC, WOFF, WOFF2. Other types (text formats such as `text/*`, `application/json`,
+   * `image/svg+xml`, or binary ones bunavel has no signature for) throw when declared. MP3 without
+   * an ID3 tag is recognized by a four-byte frame header: a weak signal. ZIP-based formats (`.docx`,
+   * `.xlsx`, `.pptx`, `.odt`, `.epub`, `.jar`) pass when the bytes are a ZIP: that proves a ZIP
+   * container, not a valid document. The bytes prove the format's header, not that the rest of the file is well formed.
+   */
+  content?: boolean;
   /** Accepted file name extensions, with or without the dot, case-insensitive (`['.png', 'jpg']`). */
   extensions?: readonly string[];
 }
@@ -53,6 +71,7 @@ export interface FileRule<
   readonly maxCount: number | undefined;
   readonly types: readonly string[] | undefined;
   readonly extensions: readonly string[] | undefined;
+  readonly content: boolean;
 }
 
 /** Route option `files`: the multipart fields that carry files, by field name. */
