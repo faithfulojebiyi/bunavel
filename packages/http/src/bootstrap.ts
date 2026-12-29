@@ -36,6 +36,8 @@ export async function bootstrap(
   });
   const rootRef = await container.scan(root);
 
+  container.root = rootRef;
+
   // Before anything is built (the testing module checks its overrides here).
   afterScan?.();
   await container.init();

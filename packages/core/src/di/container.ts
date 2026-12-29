@@ -47,6 +47,8 @@ export class Container implements ModuleContainer<ModuleRef, ProviderRecord>, La
    * are the caller's: not tracked, so they don't pile up or get onModuleDestroy.
    */
   trackTransients = true;
+  /** @internal The application's root module, once bootstrap scanned it. */
+  root: ModuleRef | undefined;
   /** The app's observability hooks: its loggers, tracers and metrics observe calls here. */
   readonly instrumentation = new Instrumentation();
   private readonly seen = new Set<unknown>();

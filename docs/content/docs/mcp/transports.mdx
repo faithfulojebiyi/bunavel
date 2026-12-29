@@ -1,0 +1,187 @@
+---
+title: Transports
+description: Streamable HTTP and stdio, protocol revisions, subscriptions and the HTTP endpoint's options.
+---
+
+The same primitives are served over both transports. Most servers use one: Streamable HTTP for a server
+that runs as a service, stdio for one a client starts on the user's machine.
+
+## Streamable HTTP
+
+The endpoint is one path (default `/mcp`, set with `path`) that takes one JSON-RPC message per POST. It is
+a mount on the app's route table, so `app.use()` middleware, CORS and the logger module's access logs see
+its requests. Each answer is either a JSON body or, when the method sends something before its result
+(progress, logs), a Server-Sent Events stream that carries those messages and then the result.
+
+```ts
+McpModule.forRoot({
+  name: 'notes',
+  version: '1.0.0',
+  path: '/mcp',
+  http: {
+    responseMode: 'auto',
+    allowedOrigins: ['localhost', 'app.example.com'],
+    allowedHosts: ['localhost', '127.0.0.1'],
+    maxBodySize: 4 * 1024 * 1024,
+    keepAliveMs: 15_000,
+    maxSubscriptions: 1024,
+    maxBatchSize: 32,
+    legacy: 'stateless',
+  },
+});
+```
+
+| `http` option      | Default                           | Meaning                                                                                                                                                                                                                                      |
+| ------------------ | --------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `responseMode`     | `'auto'`                          | `'auto'`: JSON, upgraded to SSE when the method sends something first. `'sse'`: always SSE. `'json'`: never; notifications sent before the result are dropped.                                                                               |
+| `allowedOrigins`   | `localhost`, `127.0.0.1`, `[::1]` | Hostnames a request's `Origin` header may name (an entry written as an origin counts by its hostname: scheme and port are ignored); others get 403. Requests without `Origin` (clients outside a browser) pass. `false` turns the check off. |
+| `allowedHosts`     | off                               | Hostnames the `Host` header must name; others get 403. Set it on a server bound to localhost, against DNS rebinding.                                                                                                                         |
+| `maxBodySize`      | 4 MiB                             | Larger bodies get 413.                                                                                                                                                                                                                       |
+| `keepAliveMs`      | 15000                             | Interval of SSE keep-alive comments. `0` turns them off.                                                                                                                                                                                     |
+| `maxSubscriptions` | 1024                              | Most `subscriptions/listen` streams open at once.                                                                                                                                                                                            |
+| `maxBatchSize`     | 32                                | Most messages in one 2025-03-26 JSON-RPC batch; larger batches get 400.                                                                                                                                                                      |
+| `legacy`           | `'stateless'`                     | How 2025-era clients are served (below).                                                                                                                                                                                                     |
+
+The defaults for `allowedOrigins` suit a server used from local tools. A server that browser-based
+clients call from other origins lists their hostnames.
+
+### Requests on 2026-07-28
+
+A `2026-07-28` request carries its protocol version and the client's capabilities in `params._meta`, and
+the same facts in headers: `MCP-Protocol-Version`, `Mcp-Method`, and `Mcp-Name` for `tools/call`,
+`prompts/get` and `resources/read`. The endpoint checks that headers and body agree, so proxies and
+gateways can route on the headers:
+
+| Problem                                              | Answer                                 |
+| ---------------------------------------------------- | -------------------------------------- |
+| A required `_meta` key is missing or invalid         | 400, `-32602`                          |
+| A header is missing, or disagrees with the body      | 400, `-32020`                          |
+| A revision the server doesn't support                | 400, `-32022`, with the supported list |
+| An unknown method                                    | 404, `-32601`                          |
+| A method needs a client capability the request lacks | 400, `-32021`                          |
+| GET or DELETE                                        | 405                                    |
+| A `Content-Type` other than JSON                     | 415                                    |
+
+Errors that tools, resources and prompts raise are answered in the body with HTTP 200, as JSON-RPC
+expects. An answer sent on an SSE stream (`responseMode: 'sse'`, or `'auto'` once a notification went
+first) is always 200, since the status was sent with the stream: read the error code in the body.
+
+Tool arguments can be mirrored into headers too. Give an input property `x-mcp-header` in its schema
+(zod: `.meta({ 'x-mcp-header': 'Region' })`), and clients send it as `Mcp-Param-Region`; the endpoint
+checks the header against the argument (400, `-32020`, when they differ), so a gateway can route a call by
+region without reading the body. The declaration is checked at boot: a name that isn't an HTTP token, a
+duplicate, or one on a non-primitive property fails startup.
+
+### Clients on 2025 revisions
+
+A client on `2025-11-25`, `2025-06-18`, `2025-03-26` or `2024-11-05` starts with an `initialize`
+handshake and sends no `_meta`. With `legacy: 'stateless'` (the default), each of its requests is
+answered on its own, from the same primitives: `initialize` negotiates a revision and reports the
+capabilities, and later requests need no session. What those revisions can't express:
+
+- **Subscriptions**: a stateless endpoint has no stream to send `list_changed` or resource updates on.
+- **Multi round-trip requests**: a tool that returns `ctx.inputRequired()` to a 2025-era client gets
+  an `isError` result explaining that it needs `2026-07-28`; a resource or prompt gets `-32603`.
+- **Batches** (`2025-03-26`): answered as one JSON array, without progress notifications. Over stdio
+  they are answered as one array too.
+
+With `legacy: 'reject'` the endpoint serves `2026-07-28` only: `initialize` and envelope-less requests get
+400 `-32022` naming the supported revisions.
+
+### Caching hints
+
+`2026-07-28` results of list methods, `server/discover` and `resources/read` carry `ttlMs` and
+`cacheScope`, telling clients how long they may reuse them. The default is `{ ttlMs: 0, cacheScope:
+'private' }`; set the module's `cache` for all of them, or a resource's `cache` for its reads:
+
+```ts
+McpModule.forRoot({ name: 'docs', version: '1.0.0', cache: { ttlMs: 60_000, cacheScope: 'public' } });
+
+@Resource({ uri: 'docs://index', cache: { ttlMs: 3_600_000, cacheScope: 'public' } })
+```
+
+`cacheScope: 'public'` lets shared caches keep a result for every user. Leave it `private` for anything
+that depends on who asks.
+
+### Pagination
+
+With `pageSize`, list results come in pages of that many items with an opaque `nextCursor`. Lists keep
+declaration order, so pages are stable while the primitives don't change.
+
+## stdio
+
+Over stdio the client starts the server as a subprocess and exchanges newline-delimited JSON-RPC on its
+stdin and stdout. Boot the app as an [application context](/docs/standalone-applications), with no HTTP
+server, and call `McpStdio.listen()`:
+
+```ts title="src/mcp.ts"
+import { Bunavel } from 'bunavel';
+import { McpStdio } from 'bunavel/mcp';
+import { AppModule } from './app.module';
+
+const app = await Bunavel.createApplicationContext(AppModule, { logger: false });
+
+await app.get(McpStdio).listen(); // resolves when stdin closes and every request read is answered
+await app.close();
+```
+
+Set `path: false` on the module if the app never serves HTTP. Clients run it with a command, for
+example in a client's configuration file:
+
+```json
+{ "mcpServers": { "notes": { "command": "bun", "args": ["run", "/path/to/app/src/mcp.ts"] } } }
+```
+
+stdout carries the protocol, so nothing else may write to it: log to stderr (`console.error`), and turn
+off loggers that write to stdout. A line that isn't JSON gets a `-32700` error.
+
+A stdio connection serves both eras: a message with a `2026-07-28` envelope stands alone, anything else
+follows the `initialize` handshake. A `2025`-era stdio client hears `list_changed` notifications once it
+sent `notifications/initialized`, and can `resources/subscribe` to resource updates.
+`notifications/cancelled` aborts the request it names (its signal aborts, and no response is sent).
+
+When stdin ends, requests already read are still answered and stdout is flushed before `listen()`
+resolves, so `echo '{...}' | bun src/mcp.ts` works. `listen({ input, write })` takes another stream and
+line writer, for tests or other pipes. `close()` (and app shutdown) stops reading, aborts what is in
+flight and ends subscriptions with their final result.
+
+## Subscriptions
+
+A `2026-07-28` client opens a `subscriptions/listen` request to hear about changes: tool, prompt and
+resource lists changing, and updates to resources it names. The server answers with a stream (SSE over
+HTTP, interleaved messages over stdio) that starts with an acknowledgement of what it honors, then
+carries each matching notification, all tagged with the subscription's id. List changes of a kind the
+server has none of yet (prompts on a server with no prompts) are left out of the acknowledgement; a
+client discovers again to see a kind that appeared later.
+
+A subscription only covers resources the request could read: URIs that `filter` hides from it, or
+whose `scopes` its token lacks, are left out of the acknowledgement and never notified. Guards don't run
+for a subscription (it calls no method): keep per-resource access rules in `filter` or `scopes` when
+updates themselves are sensitive. List-changed
+notifications say only that a list changed, so clients list again and see what they are allowed.
+What a subscription covers is decided when it opens; it ends, with its final result, when the token that
+opened it expires, and a client that stops reading (over a thousand messages left unread for three seconds) is dropped.
+
+Changes come from two places:
+
+- `McpRegistry` sends the list notifications itself when primitives are registered or removed at runtime
+  (see [Advanced](/docs/mcp/advanced#registering-primitives-at-runtime)).
+- `McpNotifier` sends them on demand: call `resourceUpdated(uri)` when a resource's content changes, and
+  `toolsChanged()` (or `promptsChanged()`, `resourcesChanged()`) when what `filter` keeps changes.
+
+```ts
+@Injectable()
+export class NotesService {
+  private readonly notifier = inject(McpNotifier);
+
+  async update(id: string, text: string) {
+    await this.repo.update(id, text);
+    this.notifier.resourceUpdated(`notes://${id}`);
+  }
+}
+```
+
+`McpNotifier` is in-process: it reaches the streams open on this instance. With several instances behind a
+load balancer, call it on each one, for example from a [pub/sub](/docs/data/redis) message. When the app
+shuts down, open streams end with their final result, so clients can tell a shutdown from a dropped
+connection.

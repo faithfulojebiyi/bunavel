@@ -10,9 +10,14 @@ can read into the model's context, and **prompts** the user can pick, and client
 
 In this tutorial you build an MCP server for a helpdesk. An assistant connected to it can search
 tickets, read them, reply to customers and close tickets, and draft replies in the support team's
-style. bunavel has no MCP package, and none is needed: the protocol is JSON-RPC 2.0 messages, and
-you implement the parts the server needs in a few small files, on top of providers, modules and a
-controller.
+style. The tutorial implements the protocol by hand, in a few small files on top of providers,
+modules and a controller, to show how MCP works underneath: the protocol is JSON-RPC 2.0 messages.
+
+<Callout>
+  For a server you ship, use [`bunavel/mcp`](/docs/mcp/overview): decorators for tools, resources
+  and prompts, both transports, subscriptions, OAuth and a test client, with no code of your own for
+  the protocol.
+</Callout>
 
 ## What you'll build
 

@@ -14,6 +14,7 @@ export {
 export { GlobalEnhancers } from './application/global-enhancers';
 export { cancelsOnDisconnect } from './http/decorators/cancel-on-disconnect.decorator';
 export { HeldScopes } from './http/compiler/held-scopes';
+export { streaming as streamingScopes } from './http/compiler/request-scope';
 export { upgradeRaw } from './ws/raw-socket';
 export { isUpgradeRoute, markUpgradeRoute } from './ws/upgrade-routes';
 export type { RawSocketHandler, SocketData } from './ws/client';

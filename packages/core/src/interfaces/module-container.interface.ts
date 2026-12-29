@@ -19,6 +19,10 @@ export interface ModuleContainer<TModule, TRecord> {
   readonly instantiated: unknown[];
   /** The app's observability hooks (loggers, tracers, metrics). */
   readonly instrumentation: Instrumentation;
+  /** @internal Whether transients built now live as long as the app (and get lifecycle hooks). */
+  trackTransients: boolean;
+  /** @internal The application's root module, once bootstrap scanned it. */
+  root: TModule | undefined;
   /** A record for a token no module provides, from the testing mocker (if any). */
   mock(token: Token, from: TModule): TRecord | undefined;
   resolve(record: TRecord): unknown;

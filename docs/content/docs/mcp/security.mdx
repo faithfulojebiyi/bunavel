@@ -1,0 +1,151 @@
+---
+title: Security
+description: OAuth for the HTTP endpoint, per-tool scopes, guards, and what the server never sends.
+---
+
+An MCP server hands a model the power to act, so who may call what matters as much as on any API.
+
+## OAuth
+
+With the `auth` option the HTTP endpoint is an OAuth 2.1 resource server, as the MCP authorization
+specification describes: every request carries a bearer token issued by your authorization server for
+this server.
+
+```ts
+McpModule.forRoot({
+  name: 'notes',
+  version: '1.0.0',
+  auth: {
+    verifier: TokenVerifier,
+    resource: 'https://api.example.com/mcp',
+    authorizationServers: ['https://auth.example.com'],
+    scopesSupported: ['notes:read', 'notes:write'],
+    requiredScopes: ['notes:read'],
+  },
+});
+```
+
+| Option                                  | Meaning                                                                                                                                                                        |
+| --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `verifier`                              | Verifies tokens: a class or an instance. A class is built at boot, in the module that imports `McpModule` (else the app's root), so it can `inject()` that module's providers. |
+| `resource`                              | This server's canonical URL: the `resource` clients request tokens for, and the audience tokens must carry.                                                                    |
+| `authorizationServers`                  | Issuer URLs of the authorization servers whose tokens are accepted.                                                                                                            |
+| `scopesSupported`                       | Scopes advertised for clients to request.                                                                                                                                      |
+| `requiredScopes`                        | Scopes every request needs.                                                                                                                                                    |
+| `resourceName`, `resourceDocumentation` | Shown to users by clients.                                                                                                                                                     |
+
+The server then:
+
+- serves the protected resource metadata ([RFC 9728](https://www.rfc-editor.org/rfc/rfc9728)) at
+  `/.well-known/oauth-protected-resource/mcp` (the well-known path followed by the resource's path) and at
+  `/.well-known/oauth-protected-resource`, which is how clients discover the authorization server;
+- answers a request without a token with 401 and
+  `WWW-Authenticate: Bearer resource_metadata="https://api.example.com/.well-known/oauth-protected-resource/mcp"`,
+  which starts the client's sign-in;
+- answers an invalid, expired or misdirected token with 401 `invalid_token`, and a token without the
+  required scopes with 403 `insufficient_scope`;
+- answers 500 when the verifier fails for another reason (the identity provider is down): the error is
+  logged, and the client is not told to sign in again.
+
+### Verifying tokens
+
+A verifier returns the token's `AuthInfo`, or `null` to refuse it:
+
+```ts title="src/auth/token.verifier.ts"
+import { inject } from 'bunavel';
+import type { AuthInfo, McpTokenVerifier } from 'bunavel/mcp';
+import { Introspection } from './introspection.service';
+
+export class TokenVerifier implements McpTokenVerifier {
+  private readonly introspection = inject(Introspection);
+
+  async verifyAccessToken(token: string): Promise<AuthInfo | null> {
+    const info = await this.introspection.check(token);
+
+    if (!info.active) return null;
+
+    return {
+      token,
+      clientId: info.client_id,
+      scopes: info.scope?.split(' ') ?? [],
+      expiresAt: info.exp,
+      resource: info.aud,
+      extra: { sub: info.sub },
+    };
+  }
+}
+```
+
+`expiresAt` (seconds since the epoch) is required: a token without it is refused. `resource` must name
+`auth.resource` (one audience of several is enough): a token for another server, or naming none, is
+refused (so an introspection answer without `aud` refuses the token). A missing `scopes` grants none. Throwing
+an error with `status: 401` refuses the token as `Invalid token` (its message is logged at debug level, not
+sent to the client); any other error is a 500.
+
+For JWT access tokens, `jwtTokenVerifier()` checks the signature, issuer, audience and expiry with
+`JwtService` from `bunavel/auth` (configured with the authorization server's keys, for example its JWKS),
+and reads `client_id`, `scope` and `sub`. A token `JwtService` refuses is a 401; a key set it can't fetch
+is a 500, so clients keep their tokens through an outage:
+
+```ts
+import { inject } from 'bunavel';
+import { JwtService } from 'bunavel/auth';
+import { jwtTokenVerifier, type McpTokenVerifier } from 'bunavel/mcp';
+
+export class TokenVerifier implements McpTokenVerifier {
+  private readonly verifier = jwtTokenVerifier(inject(JwtService), {
+    issuer: 'https://auth.example.com',
+    audience: 'https://api.example.com/mcp',
+  });
+
+  verifyAccessToken(token: string) {
+    return this.verifier.verifyAccessToken(token);
+  }
+}
+```
+
+The verified token is `ctx.authInfo` in every call, and in `filter` and `instructions` as
+`serving.authInfo`.
+
+### Scopes per primitive
+
+A primitive's `scopes` are checked before its guards run. A token without them gets 403
+`insufficient_scope` naming the scopes needed, so the client can ask the user for more access (step-up
+authorization) and retry:
+
+```ts
+@Tool({ description: 'Delete a note', scopes: ['notes:write'], annotations: { destructiveHint: true } })
+remove({ id }: { id: string }) { ... }
+```
+
+To hide tools a token can't use instead of challenging for them, drop them in `filter`:
+
+```ts
+filter: (all, serving) => ({
+  tools: all.tools.filter((tool) => (tool.options.scopes ?? []).every((s) => serving.authInfo?.scopes.includes(s))),
+}),
+```
+
+Scopes aren't checked over stdio, where the server runs as the user who started it and credentials come
+from its environment.
+
+## Guards and middleware
+
+Without `auth`, protect the endpoint as you would any route: middleware that authenticates the request
+and sets `ctx.user` runs before the endpoint, and guards on MCP classes and methods read `ctx.user`,
+`ctx.headers` and `ctx.route.metadata` (see
+[Guards, interceptors and filters](/docs/mcp/overview#guards-interceptors-and-filters)).
+
+## What the server never sends
+
+- Errors other than `HttpException` and `McpError` are logged and answered as `Internal server error`: a
+  thrown database error or stack trace stays on the server.
+- Request state for multi round-trip requests is signed when you set `requestStateSecret`, and bound to the
+  request and the principal (the token's subject, else the user, else the token itself), so a client can't forge it or replay it elsewhere (see
+  [Advanced](/docs/mcp/advanced#multi-round-trip-requests)).
+
+## Origins and hosts
+
+Browsers can reach a server on `localhost` from any web page. The endpoint refuses requests whose `Origin`
+names a host outside `http.allowedOrigins` (localhost addresses by default), and with `http.allowedHosts`
+refuses requests whose `Host` isn't listed, which stops DNS rebinding. Both answer 403.

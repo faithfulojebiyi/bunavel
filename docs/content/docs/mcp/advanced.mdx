@@ -1,0 +1,168 @@
+---
+title: Advanced
+description: Multi round-trip requests, runtime registration, per-request filtering, instructions and async configuration.
+---
+
+## Multi round-trip requests
+
+In `2026-07-28` a tool, resource or prompt can ask the client for more before it answers: a form for the
+user to fill in (elicitation), a completion from the client's model (sampling), or the client's roots. It
+returns an interim result with `ctx.inputRequired()`; the client gathers the answers and calls again with
+them, and the method reads them with `ctx.inputResponse(key)`:
+
+```ts
+import { type ElicitResult, type McpExecutionContext, McpInput, Tool } from 'bunavel/mcp';
+
+@Tool({ description: 'Book a flight', inputSchema: z.object({ flight: z.string() }) })
+async book({ flight }: { flight: string }, ctx: McpExecutionContext) {
+  const answer = ctx.inputResponse<ElicitResult>('confirm');
+
+  if (!answer)
+    return ctx.inputRequired({
+      inputRequests: {
+        confirm: McpInput.elicit(`Book ${flight} for ${await this.price(flight)}?`, z.object({ seat: z.enum(['aisle', 'window']) })),
+      },
+      state: { flight, quotedAt: Date.now() },
+    });
+
+  if (answer.action !== 'accept') return 'Cancelled.';
+
+  const { quotedAt } = ctx.requestState<{ flight: string; quotedAt: number }>()!;
+
+  return this.bookings.book(flight, answer.content!.seat as string, quotedAt);
+}
+```
+
+`McpInput` builds the requests: `elicit(message, schema)` (a flat object schema, zod or JSON Schema),
+`elicitUrl(message, url)` (send the user to a page, such as a payment, outside the client), `sample(params)`
+and `roots()`. `inputRequired()` throws `-32021` (HTTP 400) when the request didn't declare the client
+capability a request needs, so the client knows to ask differently.
+
+Only a result `inputRequired()` built is sent as an input request: a tool returning a plain object with
+`resultType: 'input_required'` returns that object as its data. An interceptor may copy the result
+(`{ ...result }`) and it stays an input request.
+
+`state` is round-tripped through the client: `requestState()` returns it on the next call. Set the
+module's `requestStateSecret` (32 characters or more) to send structured state: it is signed with
+HMAC-SHA256 and bound to the method, the primitive, the principal (the token's client and `sub`, else
+the guard's `user.id`, else the token itself, so a client's users can't reuse each other's state) and an expiry
+(`requestStateTtl`, 600 seconds by default), and `requestState()` refuses state that was changed or issued
+for another call (`-32602`, or an `isError` result from a tool). Without a secret only string state can be
+sent, and you protect it yourself: `requestState()` then throws, and `ctx.rawRequestState` reads what the
+client sent back, unverified.
+
+The method runs again from the start on every round, so do side effects after the last answer, not before.
+
+## Registering primitives at runtime
+
+`McpRegistry` holds every primitive. Besides the decorated methods found at boot, it takes functions at
+runtime, for plugins or tools loaded from configuration:
+
+```ts
+@Injectable()
+export class Plugins implements OnApplicationBootstrap {
+  private readonly registry = inject(McpRegistry);
+
+  async onApplicationBootstrap() {
+    for (const plugin of await this.load()) {
+      const remove = this.registry.registerTool(
+        { name: plugin.name, description: plugin.description, inputSchema: plugin.schema },
+        (input, ctx) => plugin.run(input, { signal: ctx.signal }),
+      );
+
+      plugin.onUnload(remove);
+    }
+  }
+}
+```
+
+Primitives registered before the app finishes booting (in `onModuleInit`, say) are compiled with the
+decorated ones at bootstrap, so they get the global guards, interceptors and filters set with
+`app.useGlobalGuards()` and the like. `registerTool()`, `registerResource()`, `registerResourceTemplate()` and `registerPrompt()` return a
+function that removes the primitive. Both send the list-changed notification to subscribed clients.
+Runtime primitives run behind the app's global guards, interceptors and filters, each built in the
+first of the module that imports `McpModule`, the app's root and `McpModule` that can resolve what it
+injects. An enhancer first built after boot gets
+`onModuleInit` and `onApplicationBootstrap`, and calls to every primitive registered until those finish
+wait for them. If one fails, the error is logged and the primitive is removed; the next registration
+runs that hook again. `registry.tools` (and
+`resources`, `resourceTemplates`, `prompts`) list what is registered, in order.
+
+## Per-request filtering
+
+`filter` picks the primitives one request is served: one it leaves out is neither listed nor callable
+there. It receives every primitive and the request's serving (era, transport, `authInfo`, the HTTP
+Context, the client's capabilities) and returns the subsets to keep; a kind it doesn't return keeps all of
+its kind.
+
+```ts
+McpModule.forRootAsync({
+  inject: [Features],
+  useFactory: (features: Features) => ({
+    name: 'notes',
+    version: '1.0.0',
+    filter: async (all, serving) => ({
+      tools: all.tools.filter((tool) => features.enabled(`mcp.${tool.name}`, serving.http?.user)),
+    }),
+  }),
+});
+```
+
+A filter can hide primitives but never add any. A fixed resource it hides stays hidden even when a
+template would match the same URI (`notes://secret` hidden, `notes://{id}` kept): the read answers
+resource-not-found. When what it keeps changes (a flag flips), call
+`McpNotifier.toolsChanged()` so subscribed clients list again.
+
+## Instructions
+
+`instructions` tells the model how to use the server, sent in `server/discover` and `initialize`. A
+function picks them per request:
+
+```ts
+instructions: (serving) =>
+  serving.authInfo?.scopes.includes('notes:write')
+    ? 'Search notes before adding one, to avoid duplicates.'
+    : 'You can read notes but not change them.',
+```
+
+## Server identity
+
+`name` and `version` are reported to clients, with `title`, `description`, `websiteUrl` and `icons` when
+set. In `2026-07-28` every result carries them in `_meta['io.modelcontextprotocol/serverInfo']`.
+
+## Async configuration
+
+`forRootAsync()` builds the options from other providers:
+
+```ts
+McpModule.forRootAsync({
+  imports: [ConfigModule],
+  inject: [AppConfig],
+  useFactory: (config: AppConfig) => ({
+    name: 'notes',
+    version: config.version,
+    requestStateSecret: config.mcpStateSecret,
+    auth: {
+      verifier: TokenVerifier,
+      resource: `${config.publicUrl}/mcp`,
+      authorizationServers: [config.issuer],
+    },
+  }),
+});
+```
+
+Options are checked at boot: a missing name or version, an invalid path, auth without a verifier or with a
+relative resource URL, two tools with one name, an invalid tool name, a schema that isn't an object for
+arguments, or a `complete` naming an argument that doesn't exist all fail startup with a message naming
+the method.
+
+## Schemas from other libraries
+
+Argument and output schemas are Standard Schemas that expose JSON Schema (`~standard.jsonSchema`). For a
+library that validates but can't produce JSON Schema, give the module a `schemaConverter`:
+
+```ts
+schemaConverter: (schema, io) => myLibrary.toJsonSchema(schema, { io }),
+```
+
+It returns the JSON Schema, or `undefined` to fall back to `~standard.jsonSchema`.

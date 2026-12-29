@@ -100,3 +100,4 @@ The tests that need one are skipped unless its `TEST_*` variable is set (`TEST_P
 | [52-health-checks](52-health-checks)                   | Liveness and readiness checks                                     |
 | [53-inngest](53-inngest)                               | Inngest functions and their tests                                 |
 | [54-single-file-executable](54-single-file-executable) | One binary with `bunavel build --compile`                         |
+| [55-mcp](55-mcp)                                       | An MCP server for AI assistants, over HTTP and stdio              |

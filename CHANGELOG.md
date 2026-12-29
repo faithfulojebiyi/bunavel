@@ -55,6 +55,19 @@ minor release may include breaking changes.
   passed after the message is written there as its type alone, such as `[User]`); an HTTP access
   line whose `path` isn't allowed uses the route template in its message instead. An invalid path
   throws at `forRoot()`.
+- **`bunavel/mcp`: Model Context Protocol servers.** `@Tool()`, `@Resource()`,
+  `@ResourceTemplate()` and `@Prompt()` on provider methods, served by `McpModule` over Streamable
+  HTTP (a mount on the app's route table, default `/mcp`) and stdio (`McpStdio.listen()`). It
+  implements revision `2026-07-28` (stateless requests, `server/discover`, standard and
+  `Mcp-Param-*` headers, cache hints, `subscriptions/listen`, multi round-trip input with signed
+  request state) and serves `initialize`-era clients (`2025-11-25` back to `2024-11-05`) from the
+  same primitives, with no SDK underneath. Inputs and outputs are Standard Schemas; app guards,
+  interceptors, filters and request-scoped providers apply to every call; `McpRegistry` adds and
+  removes primitives at runtime and `McpNotifier` sends change notifications. With `auth` the
+  endpoint is an OAuth resource server: RFC 9728 metadata, `WWW-Authenticate` challenges, per-tool
+  scopes with step-up, and `jwtTokenVerifier()`. `bunavel/mcp/testing` adds `McpTestClient`. The
+  tests run the official MCP client against it and compare its answers with the official SDK
+  server's.
 - **`@Static()` routes.** A GET route marked `@Static()` runs its handler once, while routes compile,
   and Bun sends the response from native code, with an ETag and 304s, without running JavaScript per
   request. It applies only when nothing else would run on the route (no guards, interceptors,

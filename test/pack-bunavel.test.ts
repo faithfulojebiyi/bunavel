@@ -104,7 +104,7 @@ describe.skipIf(skip)('the packed bunavel', () => {
       ].join('\n');
       const results = JSON.parse(await run('entries.ts', code)) as Record<string, string>;
 
-      expect(specs).toHaveLength(56);
+      expect(specs).toHaveLength(58);
 
       for (const spec of specs) {
         const expected = NEEDS_PEERS[spec];

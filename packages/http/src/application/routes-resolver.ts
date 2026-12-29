@@ -159,12 +159,14 @@ export class RoutesResolver {
 
   private compile(): Routes {
     // Transients built for routes (guards, interceptors) live as long as the app.
+    const before = this.container.trackTransients;
+
     this.container.trackTransients = true;
 
     try {
       return this.compileRoutes();
     } finally {
-      this.container.trackTransients = false;
+      this.container.trackTransients = before;
     }
   }
 

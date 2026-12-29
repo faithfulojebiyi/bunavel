@@ -4,6 +4,7 @@ import { type Container, runAfterShutdown } from '@bunavel/core/internal';
 import type { GetOptions } from '../interfaces/application-context-options.interface';
 import { SHUTDOWN_CONTROLLER } from '../shutdown/shutdown.constants';
 import type { ContextHost } from './application.types';
+import { GlobalEnhancers } from './global-enhancers';
 import { ModuleSelection } from './module-selection';
 
 const NO_HOST: ContextHost = { prepare: () => {}, stop: () => undefined };
@@ -33,6 +34,7 @@ export class ApplicationContext {
   private initializing: Promise<void> | undefined;
   private closing: Promise<void> | undefined;
   private readonly shutdownController: AbortController;
+  private readonly enhancers: GlobalEnhancers;
   /** Request scopes that resolve() without a scope made, ended by close(). */
   private readonly scopes = new Set<RequestScope>();
   /** Set once close() has ended those scopes. */
@@ -48,6 +50,8 @@ export class ApplicationContext {
     // Registered by bootstrap(): every entry point (Bunavel.create, the testing module) shares
     // it, and an app built without it fails here rather than never aborting SHUTDOWN_SIGNAL.
     this.shutdownController = root.get(SHUTDOWN_CONTROLLER);
+    this.enhancers = root.get(GlobalEnhancers) as GlobalEnhancers;
+    this.enhancers.useShutdownTimeout(() => this.shutdownTimeout);
     this.selection = new ModuleSelection(container, root, {
       scopes: this.scopes,
       assertOpen: (method) => {
@@ -210,6 +214,11 @@ export class ApplicationContext {
     const stopping = this.host.stop(this.shutdownTimeout);
 
     if (stopping) await stopping;
+
+    // Without an Application, request scopes held by work an abort left running end here.
+    const draining = this.enhancers.drainContextHeld(this.shutdownTimeout);
+
+    if (draining) await draining;
 
     // Scopes resolve() made end while the connections their onRequestDestroy hooks use are open.
     const ending = this.endScopes();

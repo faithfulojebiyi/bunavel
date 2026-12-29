@@ -1,0 +1,345 @@
+---
+title: Overview
+description: Serve tools, resources and prompts to AI assistants over the Model Context Protocol, from decorated provider methods.
+---
+
+The [Model Context Protocol](https://modelcontextprotocol.io) (MCP) is how AI assistants reach outside data
+and actions. A server offers **tools** the model can call, **resources** the client can read into the
+model's context, and **prompts** the user can pick. `bunavel/mcp` turns provider methods into those
+primitives and serves them:
+
+- over **Streamable HTTP** on the app's own `Bun.serve` route table (default path `/mcp`), and
+- over **stdio**, for clients that start the server as a subprocess (desktop apps, IDEs, CLIs).
+
+The implementation is bunavel's own, with no SDK underneath. It speaks the current revision of the
+specification, `2026-07-28` (stateless: every request carries its protocol version and the client's
+capabilities in `params._meta`, with no handshake and no session), and serves clients on the earlier
+revisions (`2025-11-25`, `2025-06-18`, `2025-03-26`, `2024-11-05`) from the same primitives. The test
+suite drives the server with the official TypeScript client in both eras, and sends the same requests to
+the official SDK's server and to bunavel's to check that the answers agree.
+
+## Installation
+
+Nothing to add: `bunavel/mcp` ships with `bunavel` and has no dependencies. Schemas are any
+[Standard Schema](https://standardschema.dev) library that can produce JSON Schema: zod 4.2 or later,
+ArkType, or Valibot through `toStandardJsonSchema()`.
+
+## A first server
+
+Import `McpModule` once, with the name and version the server reports to clients, and decorate methods of
+any provider:
+
+```ts title="src/app.module.ts"
+import { Module } from 'bunavel';
+import { McpModule } from 'bunavel/mcp';
+import { NotesModule } from './notes/notes.module';
+
+@Module({
+  imports: [McpModule.forRoot({ name: 'notes', version: '1.0.0' }), NotesModule],
+})
+export class AppModule {}
+```
+
+```ts title="src/notes/notes.mcp.ts"
+import { Injectable, NotFoundException, inject } from 'bunavel';
+import { type McpExecutionContext, Prompt, Resource, ResourceTemplate, Tool } from 'bunavel/mcp';
+import { z } from 'zod';
+import { NotesService } from './notes.service';
+
+@Injectable()
+export class NotesMcp {
+  private readonly notes = inject(NotesService);
+
+  @Tool({
+    description: 'Save a note and return its id',
+    inputSchema: z.object({ text: z.string().min(1).describe('The note') }),
+    outputSchema: z.object({ id: z.string() }),
+  })
+  async add({ text }: { text: string }) {
+    return { id: await this.notes.add(text) };
+  }
+
+  @Tool({
+    description: 'Search notes',
+    inputSchema: z.object({ query: z.string() }),
+    annotations: { readOnlyHint: true },
+  })
+  search({ query }: { query: string }, ctx: McpExecutionContext) {
+    return this.notes.search(query, { signal: ctx.signal });
+  }
+
+  @Resource({
+    uri: 'notes://recent',
+    mimeType: 'application/json',
+    description: 'The ten latest notes',
+  })
+  recent() {
+    return this.notes.latest(10);
+  }
+
+  @ResourceTemplate({ uriTemplate: 'notes://{id}', mimeType: 'text/plain' })
+  async note({ id }: { id: string }) {
+    const note = await this.notes.find(id);
+
+    if (!note) throw new NotFoundException();
+
+    return note.text;
+  }
+
+  @Prompt({
+    description: 'Summarize the notes on a topic',
+    argsSchema: z.object({ topic: z.string() }),
+  })
+  summarize({ topic }: { topic: string }) {
+    return `Summarize my notes about ${topic}, as a short list.`;
+  }
+}
+```
+
+Register `NotesMcp` as a provider of `NotesModule`. `McpModule` finds decorated methods in every module
+of the app at boot, so primitives live next to the services they use. The endpoint is now at
+`http://localhost:3000/mcp`. To try it, run the [MCP Inspector](https://github.com/modelcontextprotocol/inspector)
+(`bunx @modelcontextprotocol/inspector`) and connect it to that URL, or add the server to a client that
+supports remote servers.
+
+`McpModule` is global: `McpRegistry` and `McpNotifier` can be injected anywhere.
+
+## Tools
+
+A tool is a method the model calls with arguments. `@Tool()` takes:
+
+| Option                    | Meaning                                                                                                                                      |
+| ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `name`                    | The tool's name, unique on the server: 1 to 128 of `A-Z a-z 0-9 _ - .`, not starting or ending with `-` or `.`. Defaults to the method name. |
+| `description`             | What it does. The model reads it to decide when to call the tool, so it is worth writing carefully.                                          |
+| `inputSchema`             | An object schema for the arguments. Without one, the tool takes none.                                                                        |
+| `outputSchema`            | The schema of the structured result.                                                                                                         |
+| `annotations`             | Hints for clients: `readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`, `title`.                                            |
+| `title`, `icons`, `_meta` | Shown or passed to clients as given.                                                                                                         |
+| `scopes`                  | OAuth scopes the caller's token must carry (see [Security](/docs/mcp/security)).                                                             |
+
+The method is called as `(input, ctx)`: the arguments, already validated against `inputSchema`, and the
+[`McpExecutionContext`](#the-execution-context).
+
+What it returns becomes the tool's result:
+
+- a **string** is one text block;
+- a **`CallToolResult`** (`{ content: [...] }`, with `structuredContent` and `isError` if you like) is sent
+  as is: return images, audio, embedded resources or resource links this way. With an `outputSchema`, its
+  `structuredContent` is replaced by what the schema parsed, as is a text block that was its exact JSON;
+  text you formatted yourself is yours to keep in line. A `{ content: [...] }` value with no
+  `structuredContent` (and no `isError`) on such a tool is taken as the tool's data and checked against the
+  schema;
+- **any other value** is JSON text, and also the `structuredContent` when the tool has an `outputSchema`.
+  The value is checked against the schema before it leaves the server, and what the schema parsed is
+  sent: fields it doesn't declare are stripped.
+
+Output schemas need not describe objects: `z.array(z.string())` works. Clients on the 2025 revisions,
+whose wire format requires an object, see the schema wrapped as `{ result: ... }` and the value as
+`{ result: value }`.
+
+### Errors
+
+A tool's errors go back to the model, which can read them and try again, as a result with
+`isError: true`:
+
+- arguments that fail `inputSchema`: `Input validation error: Invalid arguments for tool add: text: Too small: ...`;
+- an `HttpException` (`BadRequestException('No such project')`) or an `McpError`: its message (a 5xx
+  other than 503 is `Internal server error`, like any other error);
+- a result that fails `outputSchema`: `Output validation error: ...`;
+- any other error: `Internal server error`. The error itself is logged, never sent, so stack traces and
+  database messages stay on the server.
+
+Calling a tool that doesn't exist is a protocol error (`-32602 Tool nope not found`), not a result.
+
+## Resources
+
+A resource is content the client reads by URI. `@Resource()` serves one fixed URI; `@ResourceTemplate()`
+serves every URI an [RFC 6570](https://www.rfc-editor.org/rfc/rfc6570) template matches, and the method
+receives the template's variables:
+
+```ts
+@ResourceTemplate({ uriTemplate: 'repos://{owner}/{repo}/files/{+path}', mimeType: 'text/plain' })
+file({ owner, repo, path }: { owner: string; repo: string; path: string }, ctx: McpExecutionContext) {
+  return this.git.read(owner, repo, path); // ctx.uri is the URI being read
+}
+```
+
+Both take `name` (defaults to the method name), `title`, `description`, `mimeType`, `annotations`, `icons`
+and `cache`; `@Resource()` also takes `size`. A method may return:
+
+- a **string**: text, with the resource's `mimeType` (`text/plain` without one);
+- **bytes** (`Uint8Array`, `ArrayBuffer`) or a **`Blob`**: a base64 `blob` (`Bun.file()` works);
+- **resource contents** (`{ uri, text }` or `{ uri, blob }`), an array of them, or a whole `ReadResourceResult`;
+- **any other value**: JSON, as `application/json`.
+
+Query variables (`{?q,page}`) are each optional and may come in any order, and parameters the
+template doesn't name are ignored. A variable ends at the first occurrence of what follows it, so
+`log://{year}-{month}-{day}` splits a date; a reserved one (`{+path}`) ends at the last, so
+`files://{+dir}/{name}` puts every `/` but the last in `dir`, as does a variable before a final
+`{.ext}`; with query variables after it, a reserved value stops at the `?`. Exploded expressions
+(`{/segments*}`, `{?tag*}`) always arrive as an array, even with one item. Path segments are never empty (`base//etc` doesn't match `base{/segs*}`), and a query value can hold `?` and `;`. A prefix (`{code:3}`) caps the
+value's length. Matching takes time linear in the URI.
+
+Values are percent-decoded. A simple value (`{name}`) never holds a `/`: one that would decode to `/`
+or `\`, or to `.` or `..`, doesn't match (nor does any value holding a control character such as `%00`), so `notes://%2e%2e%2fsecret` can't walk out of a directory.
+Reserved values (`{+path}`) can hold `/` but no `.` or `..` segment, and can't start with `/` right after a
+path's `/` (`file:///base//etc/passwd`, `file:////etc`); still don't hand them to `path.resolve()` unchecked, and query values can hold anything
+but control characters; still check them before you use them as file paths. Two variables with nothing between them
+(`{a}{b}`) can't be told apart and fail at boot, as do query expressions anywhere but at the end, a
+variable named twice, and a path or label expression with several names (`{/a,b}`: write `{/a}{/b}`).
+
+Throwing `NotFoundException` answers with the specification's resource-not-found error. A read of a URI
+nothing serves gets the same error. Fixed resources are tried first, then templates in the order they were
+declared. A URI that is another spelling of a fixed resource (`config://app%2Fsettings` for
+`config://app/settings`) is that resource. So is a URI a template matches whose part before the
+template's parameters, query or fragment is a fixed resource (`config://app/settings?v=1` beside
+`config://app/{name}{?v}`): it is never a template's, so the fixed resource's scopes and guards apply and
+one `filter` hides stays hidden. (A template whose own text holds `?` or `#`, such as
+`notes://list?tag={tag}`, takes those URIs itself.) A URI nothing matches (`config://app/settings?v=1` with no such
+template) is not found. A template with parameters whose URI without them is a fixed resource's
+(`search://items{?q}` beside `search://items`) is never served, and the app warns at boot.
+
+Subscriptions follow the same rule: a `subscriptions/listen` on `notes://secre%74`, or on
+`notes://secret?v=1` through such a template, hears updates to `notes://secret` and to
+`notes://secret?v=1`, named as subscribed (over both protocols). A template resource is matched on the
+URI as subscribed: `notes://7?v=1` hears `resourceUpdated('notes://7?v=1')`, not `('notes://7')`. One subscription names at most 256 resources.
+
+## Prompts
+
+A prompt is a message template the user picks in the client. Its `argsSchema` is an object of string
+properties: each property is listed as an argument, with its description and whether it is required.
+
+```ts
+@Prompt({
+  description: 'Review a change',
+  argsSchema: z.object({
+    diff: z.string().describe('The diff to review'),
+    focus: z.string().optional().describe('What to look at closely'),
+  }),
+})
+review({ diff, focus }: { diff: string; focus?: string }) {
+  return [
+    { role: 'user', content: { type: 'text', text: `Review this change${focus ? `, focusing on ${focus}` : ''}:` } },
+    { role: 'user', content: { type: 'text', text: diff } },
+  ];
+}
+```
+
+A prompt returns a string (one user message), a message, an array of messages, or a `GetPromptResult`.
+Arguments that fail the schema, and a prompt that doesn't exist, are `-32602` errors.
+
+## Completions
+
+Prompt arguments and template variables can suggest values as the user types them. Give `complete`
+an entry per argument: a function, or the name of a method of the same class, called on the provider
+instance so it can use the class's services. Either gets the text typed so far, and the other arguments
+already filled in:
+
+```ts
+@ResourceTemplate({
+  uriTemplate: 'repos://{owner}/{repo}',
+  complete: {
+    owner: 'completeOwner',
+    repo: 'completeRepo',
+  },
+})
+repo({ owner, repo }: { owner: string; repo: string }) { ... }
+
+completeOwner(value: string) {
+  return this.git.owners(value);
+}
+
+completeRepo(value: string, { arguments: args }: { arguments: Record<string, string> }) {
+  return this.git.repos(args.owner, value);
+}
+```
+
+A completer named by method is checked at boot. Primitives registered at runtime take functions only.
+The first 100 suggestions are sent, with the total. Completers run behind the primitive's guards, since
+suggestions can reveal what a guard would hide.
+
+## The execution context
+
+Every method gets an `McpExecutionContext` as its second argument, and guards, interceptors and filters
+on primitives get the same object. It reads like an HTTP `Context` where it can, so a guard written for
+routes usually works on MCP calls unchanged:
+
+| Member                                                 | Meaning                                                                                                                              |
+| ------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `input`                                                | The arguments: as sent while guards and interceptors run, validated by the time the method runs. For templates, the URI's variables. |
+| `kind`, `name`, `uri`                                  | `'tool'`, `'resource'` or `'prompt'`; the primitive's name; the URI being read.                                                      |
+| `route`                                                | `controller`, `handler`, `method` (`TOOL`, `RESOURCE`, `PROMPT`), `path` and `metadata` (`@SetMetadata()`).                          |
+| `user`, `state`, `headers`, `req`, `http`              | From the HTTP request (and what middleware set on it). Over stdio, `headers` is empty and `user` starts undefined.                   |
+| `authInfo`                                             | The verified access token, with the `auth` option.                                                                                   |
+| `era`, `protocolVersion`, `transport`                  | `'modern'` or `'legacy'`; the revision, e.g. `2026-07-28`; `'http'` or `'stdio'`.                                                    |
+| `clientInfo`, `clientCapabilities`                     | What the client declared. `clientInfo` is self-reported: show it, don't trust it.                                                    |
+| `signal`, `aborted`, `throwIfAborted()`                | Aborts when the client cancels the request, an interceptor's timeout fires, or `@Timeout` gives up.                                  |
+| `reportProgress(progress, total?, message?)`           | Sends progress, when the client asked for it.                                                                                        |
+| `log(level, data)`                                     | Sends a log message, when the client asked for logs at that level (deprecated in `2026-07-28`).                                      |
+| `inputRequired()`, `inputResponse()`, `requestState()` | Ask the client for more input: see [Multi round-trip requests](/docs/mcp/advanced#multi-round-trip-requests).                        |
+| `getType()`                                            | Always `'mcp'`, to tell it apart from an HTTP or GraphQL context in a shared guard.                                                  |
+
+`currentCall()` and `callSignal()` from `bunavel` also work inside MCP methods and the services they call.
+
+## Guards, interceptors and filters
+
+`@UseGuards()`, `@UseInterceptors()` and `@UseFilters()` work on MCP methods and their classes, after the
+app's global ones, in the order routes use: guards, then interceptors, then argument validation, then the
+method. A caller a guard refuses gets `Forbidden` whatever its arguments, so schema refinements that look
+things up never run for it. Request-scoped providers get one instance per MCP request.
+
+```ts
+class RolesGuard implements CanActivate<McpExecutionContext> {
+  canActivate(ctx: McpExecutionContext) {
+    const roles = ctx.route.metadata.get(ROLES) as string[] | undefined;
+
+    return !roles || roles.some((role) => ctx.user?.roles.includes(role));
+  }
+}
+
+@Injectable()
+@UseGuards(RolesGuard)
+export class AdminMcp {
+  @Tool({ description: 'Delete a project' })
+  @Roles('admin')
+  deleteProject({ id }: { id: string }) { ... }
+}
+```
+
+A guard that returns `false` throws `ForbiddenException`: for a tool, the result is `isError: true` with
+the text `Forbidden`.
+
+Middleware registered with `app.use()` and module middleware run on the HTTP request before the endpoint,
+so authentication middleware that sets `ctx.user` covers MCP too.
+
+## Testing
+
+`bunavel/mcp/testing` has a client that drives the endpoint through `app.handle()`, with no port, in
+either era:
+
+```ts title="test/notes.mcp.test.ts"
+import { afterAll, expect, test } from 'bun:test';
+import { Bunavel } from 'bunavel';
+import { McpTestClient } from 'bunavel/mcp/testing';
+import { AppModule } from '../src/app.module';
+
+const app = await Bunavel.create(AppModule);
+
+await app.init();
+afterAll(() => app.close());
+
+test('add returns the new id', async () => {
+  const mcp = await McpTestClient.create(app); // { era: 'legacy' } runs initialize first
+
+  const result = await mcp.callTool('add', { text: 'buy milk' });
+
+  expect(result.structuredContent).toEqual({ id: expect.any(String) });
+  expect((await mcp.listTools()).map((t) => t.name)).toContain('search');
+});
+```
+
+It also has `readResource()`, `getPrompt()`, `complete()`, `discover()`, `listen()` for subscriptions,
+`callToolWithInput()` for multi round-trip tools, `send()` for the raw response with its notifications and
+HTTP status, and `post()` for a raw body. Errors throw `McpTestError` with `code`, `message`, `data` and
+`status`.
