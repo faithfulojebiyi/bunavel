@@ -1,0 +1,268 @@
+---
+title: Hatchet
+description: Run background and durable tasks on Hatchet from provider methods, with validated inputs and a dashboard.
+---
+
+[Hatchet](https://docs.hatchet.run) is a task queue and durable workflow engine on Postgres. It is open source, and you run it yourself or use its cloud. It retries failed tasks, limits concurrency and rates, runs crons, and shows every run in a dashboard. Workers can be written in TypeScript, Python, Go or Ruby, so services in different languages can share one queue.
+
+`bunavel/hatchet` turns provider methods into tasks, with dependency injection, and runs the worker as part of the app. The SDK is an optional peer: add it with `bun add @hatchet-dev/typescript-sdk`.
+
+## Which one to use
+
+| You want                                                              | Use                                                                    |
+| --------------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| Plain background jobs on your own Redis                               | [Queues](/docs/application/queues)                                     |
+| Durable workflows inside the app, stored in its own database          | [Workflows](/docs/reliability/workflows)                               |
+| Durable functions called over HTTP, with no worker of yours           | [Inngest](/docs/application/inngest)                                   |
+| A dashboard, workers in several languages, or a queue many apps share | Hatchet                                                                |
+| To save data and trigger work without losing either                   | The [outbox](/docs/reliability/transactional-outbox), with any of them |
+
+Hatchet is one more service to run and monitor. If one app does all the work and you don't need the dashboard, queues or workflows are simpler.
+
+## Setup
+
+```ts title="src/app.module.ts"
+import { Module } from 'bunavel';
+import { HatchetModule } from 'bunavel/hatchet';
+import { OrdersModule } from './orders/orders.module';
+
+@Module({ imports: [HatchetModule.forRoot(), OrdersModule] })
+export class AppModule {}
+```
+
+The SDK reads `HATCHET_CLIENT_TOKEN` and finds the engine's address in it. For a local engine without TLS, also set `HATCHET_CLIENT_TLS_STRATEGY=none`. `forRoot()` takes the same settings as options (`token`, `host_port`, `api_url`, `tls_config`, `namespace`...), and `forRootAsync()` builds them from other providers. Without a token, the app fails to start. The engine must be v0.80 or newer.
+
+## Declaring a task
+
+A task's contract is separate from its handler, so an API can trigger a task without importing the code that runs it:
+
+```ts title="src/orders/orders.tasks.ts"
+import { defineTask } from 'bunavel/hatchet';
+import { z } from 'zod';
+
+export const chargeOrder = defineTask({
+  name: 'charge-order',
+  input: z.object({ orderId: z.string(), amount: z.number() }),
+  output: z.object({ chargeId: z.string() }),
+  retries: 3,
+  executionTimeout: '30s',
+});
+```
+
+`input` and `output` take any Standard Schema (zod, valibot...), and both are optional. The other options are Hatchet's own: `retries`, `backoff`, `executionTimeout`, `scheduleTimeout`, `concurrency`, `rateLimits`, `onEvents`, `onCrons`, `idempotency`...
+
+```ts title="src/orders/orders.worker.ts"
+import { inject } from 'bunavel';
+import { HatchetTask, type HatchetContext, type TaskPayload } from 'bunavel/hatchet';
+import { chargeOrder } from './orders.tasks';
+import { PaymentsService } from './payments.service';
+
+export class OrdersWorker {
+  private readonly payments = inject(PaymentsService);
+
+  @HatchetTask(chargeOrder)
+  async charge({ orderId, amount }: TaskPayload<typeof chargeOrder>, ctx: HatchetContext) {
+    await ctx.log(`charging ${orderId}`); // shown in the dashboard
+
+    return { chargeId: await this.payments.charge(orderId, amount) };
+  }
+}
+```
+
+List the class in a module's `providers`. It has to be a singleton. For a task nothing else triggers, such as a cron, write the options in the decorator: `@HatchetTask({ name: 'nightly', onCrons: ['0 3 * * *'] })`.
+
+<Callout type="warn">
+  Hatchet runs a task **at least once**: a worker that dies after its work but before reporting it
+  gets the task run again. Make side effects safe to repeat, for example with the order id as the
+  payment provider's idempotency key.
+</Callout>
+
+Throw `NonRetryableError` to fail a run without its remaining retries, or `RetryAfterError` to choose the delay.
+
+## Triggering
+
+```ts
+import { inject } from 'bunavel';
+import { Hatchet } from 'bunavel/hatchet';
+import { chargeOrder } from './orders.tasks';
+
+export class OrdersService {
+  private readonly hatchet = inject(Hatchet);
+
+  async place(orderId: string) {
+    const run = await this.hatchet.runNoWait(chargeOrder, { orderId, amount: 40 });
+
+    return run.id;
+  }
+}
+```
+
+| Method                              | What it does                                                                            |
+| ----------------------------------- | --------------------------------------------------------------------------------------- |
+| `run(task, input, options?)`        | Triggers and waits for the output. Rejects with `HatchetRunFailedError` if it fails.    |
+| `runNoWait(task, input, options?)`  | Resolves once Hatchet has stored the run, to `{ id, result() }`.                        |
+| `runMany(task, [{ input, opts? }])` | Triggers many in one call and waits for all, in order.                                  |
+| `schedule(task, date, input)`       | Triggers later.                                                                         |
+| `push(key, payload)`                | Pushes an event: triggers tasks with that key in `onEvents`, and resumes durable waits. |
+| `task(task)`, `client`              | The SDK's handle of a task, and its client, for everything else.                        |
+
+An input that doesn't match its schema throws `HatchetValidationError` before anything is sent. It carries the schema's `issues`, so `validationErrors()` answers it with a 400. The worker checks the input again, since other apps and the dashboard can trigger the task too, and fails the run without retries.
+
+An event triggers only tasks that are already registered. Start the worker once before you push the first one.
+
+## Durable tasks
+
+A durable task can sleep for days or wait for an event, and it survives restarts and deploys:
+
+```ts
+@HatchetDurableTask(onboardUser)
+async onboard({ userId }: TaskPayload<typeof onboardUser>, ctx: HatchetDurableContext) {
+  await this.hatchet.run(sendWelcome, { userId });
+  await ctx.sleepFor('24h');
+  await this.hatchet.run(sendTips, { userId });
+}
+```
+
+Hatchet resumes it by running the method again from the top, and answers the waits and runs that already finished from its log. So only wait and run other tasks in it. Anything else, such as a query, an email or `Math.random()`, belongs in one of those tasks. Runs triggered inside any handler become children of its run in the dashboard.
+
+## Workflows
+
+A workflow is several steps with one input. Each step is retried on its own, so a failed load doesn't clean the file again:
+
+```ts title="src/files/import-file.ts"
+import { defineWorkflow } from 'bunavel/hatchet';
+import { z } from 'zod';
+
+export const importFile = defineWorkflow({
+  name: 'import-file',
+  input: z.object({ fileId: z.string(), workspaceId: z.string() }),
+  taskDefaults: { retries: 5, executionTimeout: '30m' },
+  steps: {
+    clean: { output: z.object({ rows: z.number() }) },
+    load: { parents: ['clean'] },
+  },
+});
+```
+
+Steps without `parents` start together, and the others when all their parents have succeeded. A step takes the options a task does, and `durable: true` for one that sleeps or waits. `taskDefaults` are for all of them.
+
+```ts title="src/files/import-file.steps.ts"
+export class ImportFileSteps {
+  private readonly files = inject(FilesService);
+
+  @HatchetStep(importFile, 'clean')
+  async clean({ fileId }: TaskPayload<typeof importFile>) {
+    return { rows: await this.files.clean(fileId) };
+  }
+
+  @HatchetStep(importFile, 'load')
+  async load({ fileId }: TaskPayload<typeof importFile>, ctx: HatchetContext) {
+    const { rows } = await ctx.parentOutput<{ rows: number }>('clean');
+
+    await this.files.load(fileId, rows);
+  }
+}
+```
+
+The steps can be in different classes. An app that runs the worker fails to start if one has no handler. Trigger a workflow as you do a task; `run()` resolves to the output of each step, `{ clean, load }`.
+
+Use a durable task instead when the next step depends on what happened before, or when you don't know the number of steps up front.
+
+## When a run fails
+
+`@HatchetOnFailure` runs a method after a task, or any step of a workflow, has failed its last retry:
+
+```ts
+@HatchetOnFailure(importFile, { retries: 10 })
+async giveUp({ fileId }: TaskPayload<typeof importFile>, ctx: HatchetContext) {
+  await this.files.markFailed(fileId, ctx.errors()); // messages by step
+}
+```
+
+It has retries and timeouts of its own. Hatchet doesn't call it for a run that somebody cancelled. It gets the same input, checked in the same way: when a run failed because its input doesn't match the schema, the method isn't called, and the dashboard shows the failure handler as failed too.
+
+## The worker
+
+The worker starts at bootstrap when the app has tasks:
+
+```ts
+HatchetModule.forRoot({
+  worker: { name: 'orders', slots: 50, shutdownTimeout: 60_000 },
+});
+```
+
+- `slots` and `durableSlots` are how many tasks and durable tasks run at once (100 and 1,000 by default).
+- `worker: false` runs none: use it in an API that only triggers tasks.
+- `failOnError: true` makes startup wait for the worker and fail if it can't register. By default the app starts without waiting, and the worker keeps trying.
+
+If the connection is lost, the SDK tries to reconnect for about three minutes and then gives up. bunavel then starts a new worker, and keeps trying until Hatchet is back. `HatchetRegistry` has `workerState` for a readiness check (`=== 'ACTIVE'`) and `ready()`, which resolves once the worker is registered. During the SDK's own reconnection attempts the state is still `ACTIVE`.
+
+`app.close()` stops taking tasks and waits up to `shutdownTimeout` (30 seconds by default) for the running ones. Then it aborts `ctx.abortController` of those that are left and gives them up to 5 seconds to clean up. Hatchet runs them again on another worker once it notices that this one is gone, which takes about half a minute. Durable tasks that are waiting go back to Hatchet.
+
+Pass the signal on to what a long task does, so that a shutdown, a timeout or somebody cancelling the run stops it:
+
+```ts
+await fetch(url, { signal: ctx.abortController.signal });
+```
+
+Call `app.enableShutdownHooks()` so that `SIGTERM` closes the app; the SDK's own signal handlers are off.
+
+### Bundled apps
+
+The SDK sends its heartbeats from a separate thread, which loads a file from the SDK's folder. A bundled or compiled app doesn't have that file, so bunavel sends them from the main thread and logs a warning at startup. A handler that blocks the event loop then blocks the heartbeats too, and Hatchet gives the tasks of a worker it doesn't hear from to another one.
+
+To keep the thread, leave the SDK out of the bundle and ship `node_modules` with the app:
+
+```ts title="bunavel.config.ts"
+export default defineConfig({ build: { external: ['@hatchet-dev/typescript-sdk'] } });
+```
+
+## With the outbox
+
+Hatchet can't take part in your database transaction. To save an order and trigger its tasks without losing either, use the [outbox](/docs/reliability/transactional-outbox) with `hatchetPublisher()`. `tasks` says what to run for each topic:
+
+```ts
+OutboxModule.forRoot({
+  sql,
+  publishers: { hatchet: hatchetPublisher({ tasks: { 'file.uploaded': importFile } }) },
+});
+```
+
+A message can be published twice. With an `idempotency`, Hatchet refuses the second run, and the outbox counts that as published:
+
+```ts
+export const importFile = defineWorkflow({
+  name: 'import-file',
+  idempotency: { strategy: 'ttl', expression: 'input.fileId', ttlMs: 24 * 60 * 60 * 1000 },
+  // ...
+});
+```
+
+The key is the task's own: bunavel adds its name to the expression, because Hatchet compares keys across all tasks. Tasks registered with the SDK directly don't have that, so a key there needs something unique to the task.
+
+Messages of other topics are pushed as events, for the tasks that list the topic in `onEvents`. If no registered task does, the event triggers nothing, and the message still counts as published. The message id is in the metadata of both: with nothing unique in the input, use `additional_metadata.outbox_message_id` as the expression. Hatchet then refuses runs without it, so trigger such a task only through the outbox.
+
+## Testing
+
+`bunavel/hatchet/testing` runs handlers without Hatchet:
+
+```ts
+import { Test } from 'bunavel';
+import { Hatchet } from 'bunavel/hatchet';
+import { HatchetRecorder, runHatchetTask } from 'bunavel/hatchet/testing';
+
+const hatchet = new HatchetRecorder();
+const app = await Test.createTestingModule(AppModule)
+  .overrideProvider(Hatchet)
+  .useValue(hatchet)
+  .compile();
+
+await runHatchetTask(app, onboardUser, { userId: 'u_1' });
+expect(hatchet.runs.map((r) => r.task)).toEqual(['send-welcome', 'send-tips']);
+```
+
+- `HatchetRecorder` stands in for `Hatchet`: `runs` and `events` hold what was triggered. Set what a run resolves to with `answer(task, (input) => output)`. An app started with it connects to nothing.
+- `runHatchetTask()` calls the handler with its input parsed and its output checked. Sleeps return at once, `events` answers `ctx.waitForEvent()`, and `onWait` sees each wait.
+- `runHatchetStep(app, workflow, step, input, { parents })` does the same for one step, and `runHatchetOnFailure(app, contract, input, { errors })` for a failure handler.
+
+Retries, timeouts and concurrency are Hatchet's: test those against a real engine.

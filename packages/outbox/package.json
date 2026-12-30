@@ -2,7 +2,7 @@
   "name": "@bunavel/outbox",
   "version": "0.2.1",
   "private": true,
-  "description": "Transactional outbox and inbox for bunavel on Bun.sql (Postgres, MySQL, SQLite): Outbox.add(tx), a relay with SKIP LOCKED claims, per-key ordering, retries, dead letters and LISTEN/NOTIFY wakeups, publishing to BullMQ, Inngest, in-process events, a microservice or a function.",
+  "description": "Transactional outbox and inbox for bunavel on Bun.sql (Postgres, MySQL, SQLite): Outbox.add(tx), a relay with SKIP LOCKED claims, per-key ordering, retries, dead letters and LISTEN/NOTIFY wakeups, publishing to BullMQ, Inngest, Hatchet, in-process events, a microservice or a function.",
   "keywords": [
     "bun",
     "bunavel",
@@ -37,6 +37,7 @@
   "devDependencies": {
     "@bunavel/core": "workspace:*",
     "@bunavel/events": "workspace:*",
+    "@bunavel/hatchet": "workspace:*",
     "@bunavel/http": "workspace:*",
     "@bunavel/inngest": "workspace:*",
     "@bunavel/locks": "workspace:*",
@@ -48,6 +49,7 @@
   "peerDependencies": {
     "@bunavel/core": "workspace:^",
     "@bunavel/events": "workspace:^",
+    "@bunavel/hatchet": "workspace:^",
     "@bunavel/http": "workspace:^",
     "@bunavel/inngest": "workspace:^",
     "@bunavel/locks": "workspace:^",
@@ -58,6 +60,9 @@
   },
   "peerDependenciesMeta": {
     "@bunavel/events": {
+      "optional": true
+    },
+    "@bunavel/hatchet": {
       "optional": true
     },
     "@bunavel/inngest": {

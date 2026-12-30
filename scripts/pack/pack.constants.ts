@@ -47,6 +47,7 @@ export const ALLOWED_LITERALS: Record<string, string[]> = {
   'packages/outbox/src/utils/peers.ts': [
     '@bunavel/queue',
     '@bunavel/inngest',
+    '@bunavel/hatchet',
     '@bunavel/events',
     '@bunavel/locks',
     '@bunavel/microservices',

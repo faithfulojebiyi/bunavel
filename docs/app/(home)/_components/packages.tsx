@@ -33,6 +33,7 @@ const groups: { title: string; color: string; items: Item[] }[] = [
       ['schedule', 'Cron, interval and timeout jobs', '/docs/application/task-scheduling'],
       ['workflows', 'Durable workflows in your database', '/docs/reliability/workflows'],
       ['inngest', 'Inngest functions as providers', '/docs/application/inngest'],
+      ['hatchet', 'Hatchet tasks as providers', '/docs/application/hatchet'],
       ['events', 'In-process events', '/docs/application/events'],
       ['cqrs', 'Commands, queries and sagas', '/docs/recipes/cqrs'],
     ],

@@ -10,6 +10,15 @@ minor release may include breaking changes.
 
 ### Added
 
+- **`bunavel/hatchet`: tasks and workflows on [Hatchet](https://hatchet.run).** `defineTask()` and
+  `defineWorkflow()` declare names, options and schemas; provider methods handle them with
+  `@HatchetTask`, `@HatchetDurableTask`, `@HatchetStep` and `@HatchetOnFailure`; `inject(Hatchet)`
+  triggers them, with the input checked before it is sent and again on the worker. The worker
+  starts with the app and is replaced when the SDK gives up reconnecting. `app.close()` lets
+  running tasks finish, and aborts those that take too long. `bunavel/hatchet/testing` runs
+  handlers without Hatchet. Needs `@hatchet-dev/typescript-sdk`.
+- **`hatchetPublisher()` for the outbox**, which runs a Hatchet task or workflow for a topic, or
+  pushes the message as an event.
 - **`content` option for `UploadedFile()` and `UploadedFiles()`.** With `content: true`, each file's
   first 64 bytes must be the signature of a type its `types` accepts, so a JPEG named `x.png` and
   sent as `image/png` is refused by `['image/png']`. The file must also have been sent as the format

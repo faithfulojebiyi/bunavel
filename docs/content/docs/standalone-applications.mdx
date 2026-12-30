@@ -90,7 +90,7 @@ another one; singletons and a scope you pass still work.
 
 Modules that work in the background run as they do in a server, with no HTTP involved. Queue workers,
 schedules, workflow workers, the outbox relay, the webhook worker, microservice clients, event listeners and
-Inngest Connect start at boot and keep the process alive. `close()` drains them: active jobs, steps and
+Inngest Connect and the Hatchet worker start at boot and keep the process alive. `close()` drains them: active jobs, steps and
 publishes finish, async listeners are awaited, and clients disconnect.
 
 That makes a context the natural entry point for a worker process:

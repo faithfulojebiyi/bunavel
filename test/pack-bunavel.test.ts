@@ -19,6 +19,10 @@ afterAll(cleanup);
 
 /** The entries that can't load without their optional peers, and the error each gives. */
 const NEEDS_PEERS: Record<string, string> = {
+  'bunavel/hatchet':
+    'bunavel/hatchet needs @hatchet-dev/typescript-sdk: bun add @hatchet-dev/typescript-sdk',
+  'bunavel/hatchet/testing':
+    'bunavel/hatchet needs @hatchet-dev/typescript-sdk: bun add @hatchet-dev/typescript-sdk',
   'bunavel/inngest': 'bunavel/inngest needs inngest: bun add inngest',
   'bunavel/inngest/testing': 'bunavel/inngest needs inngest: bun add inngest',
   'bunavel/queue': 'bunavel/queue needs bullmq and ioredis: bun add bullmq ioredis',
@@ -100,7 +104,7 @@ describe.skipIf(skip)('the packed bunavel', () => {
       ].join('\n');
       const results = JSON.parse(await run('entries.ts', code)) as Record<string, string>;
 
-      expect(specs).toHaveLength(54);
+      expect(specs).toHaveLength(56);
 
       for (const spec of specs) {
         const expected = NEEDS_PEERS[spec];

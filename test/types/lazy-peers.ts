@@ -12,6 +12,7 @@ type Loaded<F extends (...args: never[]) => Promise<unknown>> = Awaited<ReturnTy
 // Through the umbrella's subpaths, which re-export each package whole.
 declare const queue: typeof import('bunavel/queue');
 declare const inngest: typeof import('bunavel/inngest');
+declare const hatchet: typeof import('bunavel/hatchet');
 declare const drizzle: typeof import('bunavel/drizzle');
 declare const typeorm: typeof import('bunavel/typeorm');
 declare const mongoose: typeof import('bunavel/mongoose');
@@ -22,4 +23,5 @@ export const healthTypeOrm: Loaded<typeof healthOrm.loadTypeOrm> = typeorm;
 export const healthMongoose: Loaded<typeof healthOrm.loadMongoose> = mongoose;
 export const outboxQueue: Loaded<typeof outbox.loadQueue> = queue;
 export const outboxInngest: Loaded<typeof outbox.loadInngest> = inngest;
+export const outboxHatchet: Loaded<typeof outbox.loadHatchet> = hatchet;
 export const mailQueue: QueueApi = queue;

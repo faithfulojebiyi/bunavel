@@ -60,6 +60,7 @@ its variable:
 | MQTT                | `TEST_MQTT_URL`                                                                            |
 | MongoDB             | `TEST_MONGO_URL` (a replica set), `TEST_MONGO_STANDALONE_URL`                              |
 | Inngest dev server  | `TEST_INNGEST_DEV_URL`                                                                     |
+| Hatchet             | `TEST_HATCHET_TOKEN`, `TEST_HATCHET_HOST_PORT`, `TEST_HATCHET_API_URL`                     |
 
 [`.github/workflows/ci.yml`](.github/workflows/ci.yml) shows the images, ports and values CI uses.
 `TEST_REQUIRE_SERVICES=1` turns a missing URL into a failure instead of a skip.

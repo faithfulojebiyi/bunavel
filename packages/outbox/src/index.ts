@@ -8,6 +8,7 @@ export { OutboxStore } from './dialects/outbox-store';
 export { OnOutboxMessage } from './decorators';
 export { migrateOutboxSchema, outboxSchemaSql, outboxSchemaStatus } from './dialects/schema-tasks';
 export { queuePublisher, type QueuePublisherOptions } from './publishers/queue.publisher';
+export { hatchetPublisher, type HatchetPublisherOptions } from './publishers/hatchet.publisher';
 export { inngestPublisher, type InngestPublisherOptions } from './publishers/inngest.publisher';
 export { eventsPublisher, type EventsPublisherOptions } from './publishers/events.publisher';
 export {
