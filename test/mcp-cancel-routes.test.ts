@@ -100,6 +100,22 @@ class Notes {
 
   @Tool()
   @UseFilters(All)
+  raced(_: unknown, ctx: McpExecutionContext) {
+    // Promise.any of two aborted requests: an AggregateError of the reason and an AbortError.
+    const aborted = new Promise((_resolve, reject) =>
+      ctx.signal.addEventListener('abort', () => reject(ctx.signal.reason), { once: true }),
+    );
+    const fetchLike = aborted.catch(() => {
+      throw Object.assign(new Error('aborted'), { name: 'AbortError' });
+    });
+
+    started++;
+
+    return Promise.any([aborted, fetchLike]);
+  }
+
+  @Tool()
+  @UseFilters(All)
   async broken(_: unknown, ctx: McpExecutionContext) {
     await untilAborted(ctx).catch(() => {});
 
@@ -145,6 +161,7 @@ const cases = {
   retried: closing,
   forwarded: closing,
   library: closing,
+  raced: closing,
   broken: bug,
 };
 

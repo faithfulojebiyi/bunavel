@@ -86,20 +86,30 @@ export function settledUnlessAborted<T>(
 
 /**
  * Whether `error`, thrown once `reason` aborted the call, is that cancellation: the reason
- * itself, an AbortError (work aborted through a controller of its own, or a client library's
- * own abort error, thrown without the reason), or an error caused (through `cause`) by either, as an interceptor wrapping a
+ * itself; an AbortError (work aborted through a controller of its own, or a client library's
+ * own abort error, thrown without the reason); an AggregateError (`Promise.any`) whose errors
+ * all are; or an error caused (through `cause`) by one, as an interceptor wrapping a
  * cancellation throws. A TimeoutError (a fetch's own deadline) is a failure of its own.
  */
 export function causedByAbort(error: unknown, reason: unknown): boolean {
-  let current = error;
+  const walk = (current: unknown, depth: number): boolean => {
+    if (depth >= 8 || current === undefined) return false;
 
-  for (let depth = 0; depth < 8 && current !== undefined && current !== null; depth++) {
     if (current === reason) return true;
 
-    if (current instanceof Error && current.name === 'AbortError') return true;
+    if (!(current instanceof Error)) return false;
 
-    current = (current as { cause?: unknown }).cause;
-  }
+    if (current.name === 'AbortError') return true;
 
-  return false;
+    if (current instanceof AggregateError)
+      return (
+        Array.isArray(current.errors) &&
+        current.errors.length > 0 &&
+        current.errors.every((inner) => walk(inner, depth + 1))
+      );
+
+    return walk(current.cause, depth + 1);
+  };
+
+  return walk(error, 0);
 }

@@ -5,7 +5,7 @@ import { afterEach, expect, spyOn, test } from 'bun:test';
 import { Bunavel, Catch, Injectable, Module, UseFilters } from 'bunavel';
 import { type McpExecutionContext, McpModule, McpStdio, Tool } from 'bunavel/mcp';
 import { McpTestClient } from 'bunavel/mcp/testing';
-import { settledUnlessAborted } from '../packages/mcp/src/utils/settled-within';
+import { causedByAbort, settledUnlessAborted } from '../packages/mcp/src/utils/settled-within';
 
 // Closed after each test, even one whose assertion failed.
 const opened: Array<{ close(): Promise<unknown> }> = [];
@@ -138,6 +138,22 @@ test('work for an already-aborted signal is not started', async () => {
   ).rejects.toBe(aborted.signal.reason);
 
   expect(begun).toBe(false);
+});
+
+test('causedByAbort: the shapes a cancellation takes, and the failures that only look like one', () => {
+  const reason = new Error('cancelled');
+  const bug = new TypeError('a real bug');
+
+  expect(causedByAbort(new Error('wrapped', { cause: reason }), reason)).toBe(true);
+  expect(causedByAbort(new AggregateError([reason, reason]), reason)).toBe(true);
+  // A null reason is still the reason.
+  expect(causedByAbort(null, null)).toBe(true);
+  // The AggregateError's own cause doesn't excuse the bug among its errors.
+  expect(causedByAbort(new AggregateError([reason, bug], 'm', { cause: reason }), reason)).toBe(
+    false,
+  );
+  expect(causedByAbort(Object.assign(new AggregateError([]), { errors: 'x' }), reason)).toBe(false);
+  expect(causedByAbort(new DOMException('slow', 'TimeoutError'), reason)).toBe(false);
 });
 
 test('a 2025-03-26 batch whose view fails answers every request in it', async () => {
