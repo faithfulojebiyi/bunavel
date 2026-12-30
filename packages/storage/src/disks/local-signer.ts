@@ -1,4 +1,5 @@
 import { timingSafeEqual } from 'node:crypto';
+import { trimChar } from '@bunavel/core/internal';
 import type { S3FilePresignOptions } from 'bun';
 import { DEFAULT_PRESIGN_EXPIRY, MIN_SECRET_LENGTH } from '../storage.constants';
 import { localKey } from '../utils/local-key';
@@ -60,7 +61,7 @@ export class LocalSigner {
     if (parsed.search || parsed.hash)
       throw new TypeError(`LocalDisk: \`url\` must not have a query or a fragment ("${url}")`);
 
-    this.path = parsed.pathname.replace(/\/+$/, '');
+    this.path = trimChar(parsed.pathname, '/', 'end');
 
     if (this.path === '')
       throw new TypeError(

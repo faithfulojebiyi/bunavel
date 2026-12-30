@@ -1,3 +1,4 @@
+import { trimChar } from '@bunavel/core/internal';
 import type { QueryParams } from '../http-client.types';
 import { checkHttpUrl } from './check-http-url';
 import { mergeQuery } from './merge-query';
@@ -32,7 +33,7 @@ export function buildUrl(
 
     // An empty path is the base itself: `get('')` on `.../v1` requests `.../v1`, not `.../v1/`.
     if (pathname !== '')
-      url.pathname = `${url.pathname.replace(/\/+$/, '')}/${pathname.replace(/^\/+/, '')}`;
+      url.pathname = `${trimChar(url.pathname, '/', 'end')}/${trimChar(pathname, '/', 'start')}`;
 
     own = new URLSearchParams(hash === -1 ? rest : rest.slice(0, hash));
     url.hash = hash === -1 ? '' : rest.slice(hash);
