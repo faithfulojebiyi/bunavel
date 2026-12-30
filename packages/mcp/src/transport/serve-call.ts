@@ -58,6 +58,9 @@ export async function serveCall(
         const scope = own ?? (takenOver ? outer : undefined);
 
         if (scope) handler.globals.held.endWhenSettled(http, () => void scope.end());
+        // No scope ended here (a middleware scope ends when the Response resolves, before a
+        // streamed answer's work is held): close() still waits for work an abort left running.
+        else if (!http._scope || mode !== 'json') handler.globals.held.track(http);
       }
     },
     {

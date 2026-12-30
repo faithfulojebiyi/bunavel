@@ -9,6 +9,7 @@ import { McpRegistry } from './mcp-registry';
 import { McpDispatcher } from './protocol/mcp-dispatcher';
 import { McpHttpHandler } from './transport/http-handler';
 import { McpStdio } from './transport/mcp-stdio';
+import { checkAllowLists } from './transport/origin-check';
 
 /** Checks the options at boot, rather than on the first request. */
 export function checkOptions(options: McpModuleOptions): McpModuleOptions {
@@ -29,6 +30,8 @@ export function checkOptions(options: McpModuleOptions): McpModuleOptions {
     !(Number.isSafeInteger(options.pageSize) && options.pageSize > 0)
   )
     throw new TypeError('McpModule: pageSize must be a positive integer');
+
+  checkAllowLists(options.http);
 
   const auth = options.auth;
 

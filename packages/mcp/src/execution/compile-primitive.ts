@@ -1,6 +1,7 @@
 import type { InterceptorNext } from '@bunavel/core';
 import { createFilterSelector, isThenable, nextOf } from '@bunavel/core/internal';
-import { ForbiddenException, ServiceUnavailableException } from '@bunavel/http';
+import { ForbiddenException } from '@bunavel/http';
+import { attemptAborted } from '../protocol/map-error';
 import { serverClosing } from '../protocol/mcp-error';
 import { causedByAbort, SERVER_CLOSING } from '../utils/settled-within';
 import type { McpExecutionContext } from './mcp-execution-context';
@@ -74,7 +75,7 @@ function throwAbort(error: unknown, ctx: McpExecutionContext): never {
   if (cancellation(error, ctx)) throw error;
 
   if (error instanceof DOMException && ctx._call?.isAbortReason(error) === true)
-    throw new ServiceUnavailableException('The operation was aborted', { cause: error });
+    throw attemptAborted(error);
 
   throw error;
 }

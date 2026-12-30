@@ -253,6 +253,9 @@ export class McpHttpHandler {
     // The stream lasts no longer than the token that opened it.
     stopExpiry = onTokenExpiry(serving.authInfo, () => end(true));
 
+    // A client that left meanwhile (during auth or the view): its abort event already fired.
+    if (req.signal.aborted) cancel();
+
     return sse.response;
   }
 

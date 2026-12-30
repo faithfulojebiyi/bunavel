@@ -24,6 +24,7 @@ import { accepts } from './read-body';
 import { createCall, respond, viewOrFail } from './run-call';
 import type { McpView } from '../registry/mcp-view';
 import { scopesFor } from './scopes-for';
+import { noIdleTimeout } from './sse-writer';
 
 /** The answer of a 2026-07-28-only endpoint (`legacy: 'reject'`) to a 2025-era message. */
 function strict(route: LegacyRoute, body: unknown): Response {
@@ -187,6 +188,9 @@ export async function serveLegacy(
   const own =
     handler.registry.scoped && !http._scope ? (http._scope = new RequestScope(http)) : undefined;
 
+  // As a single call's: a slow batch isn't cut off by the server's idle timeout.
+  if (handler.mode !== 'json') noIdleTimeout(http);
+
   try {
     for (const { request, serving, view } of prepared) {
       const call = createCall({
@@ -201,6 +205,9 @@ export async function serveLegacy(
     }
   } finally {
     if (own) handler.globals.held.endWhenSettled(http, () => void own.end());
+    // Without a scope of its own (and none from scoped middleware, whose own end tracks this
+    // JSON answer): close() still waits for work an abort left running.
+    else if (!http._scope) handler.globals.held.track(http);
   }
 
   const texts = responses.map((r) => jsonText(r, (e) => handler.dispatcher.report(e, http))!);

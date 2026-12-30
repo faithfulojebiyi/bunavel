@@ -1,10 +1,24 @@
-import { HttpException, ValidationException } from '@bunavel/http';
+import { HttpException, ServiceUnavailableException, ValidationException } from '@bunavel/http';
 import { INTERNAL_ERROR_MESSAGE } from '../mcp.constants';
 import { ErrorCode } from './error-codes';
 import { McpError, resourceNotFound } from './mcp-error';
 
 /** Turns an error into an HttpException, as the app's error mappers do (`app.mapError()`). */
 export type HttpMapper = (error: unknown) => HttpException | undefined;
+
+/** The 503s an interceptor's own aborted `next({ signal })` became: expected, never reported. */
+const attemptAborts = new WeakSet<HttpException>();
+
+/** The 503 answering an interceptor's aborted attempt (its deadline), as routes answer it. */
+export function attemptAborted(cause: unknown): HttpException {
+  const error = new ServiceUnavailableException('The operation was aborted', { cause });
+
+  attemptAborts.add(error);
+
+  return error;
+}
+
+const expected = (error: unknown) => error instanceof HttpException && attemptAborts.has(error);
 
 /** What to say about an error to the client: its own message, or none (an unexpected one). */
 function exposable(error: unknown, map: HttpMapper): McpError | HttpException | undefined {
@@ -35,7 +49,7 @@ export function toolErrorText(
   if (known instanceof McpError) return known.message;
 
   if (known instanceof HttpException) {
-    if (known.status >= 500) report(error);
+    if (known.status >= 500 && !expected(known)) report(error);
 
     return known.status >= 500 && known.status !== 503 ? INTERNAL_ERROR_MESSAGE : httpText(known);
   }
@@ -68,6 +82,10 @@ export function toMcpError(
 
     if (known.status < 500) return new McpError(ErrorCode.InvalidRequest, httpText(known));
   }
+
+  // An interceptor's deadline: expected, so not reported, and said as routes say it.
+  if (expected(known))
+    return new McpError(ErrorCode.InternalError, httpText(known as HttpException));
 
   report(error);
 
