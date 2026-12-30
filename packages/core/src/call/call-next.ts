@@ -6,8 +6,10 @@ import { runInCall } from './call-scope';
 
 /**
  * What a late rejection after an abort can be without being worth a log line: an abort
- * reason (the call's, this next()'s, the attempt's, the client's), an AbortError or
- * TimeoutError, or an error caused by one of those.
+ * reason (the call's, this next()'s, the attempt's, the client's), an AbortError (a client
+ * library's own included), a TimeoutError DOMException thrown as is, an AggregateError
+ * (`Promise.any`) whose errors all are reasons or AbortErrors, or an error caused (through
+ * `cause`) by one. A failure that wraps or gathers timeouts of its own is still logged.
  */
 function isAbortOf(
   error: unknown,
@@ -19,17 +21,28 @@ function isAbortOf(
 
   if (attempt) reasons.push(attempt.abort.reason);
 
-  const isReason = (e: unknown) => e !== undefined && reasons.includes(e);
+  const walk = (current: unknown, depth: number, top: boolean): boolean => {
+    if (depth >= 8 || current === undefined) return false;
 
-  if (isReason(error)) return true;
+    if (reasons.includes(current)) return true;
 
-  if (
-    error instanceof DOMException &&
-    (error.name === 'AbortError' || error.name === 'TimeoutError')
-  )
-    return true;
+    if (!(current instanceof Error)) return false;
 
-  return error instanceof Error && isReason(error.cause);
+    if (current.name === 'AbortError') return true;
+
+    if (top && current instanceof DOMException && current.name === 'TimeoutError') return true;
+
+    if (current instanceof AggregateError)
+      return (
+        Array.isArray(current.errors) &&
+        current.errors.length > 0 &&
+        current.errors.every((inner) => walk(inner, depth + 1, false))
+      );
+
+    return walk(current.cause, depth + 1, false);
+  };
+
+  return walk(error, 0, true);
 }
 
 /**
