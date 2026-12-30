@@ -250,13 +250,13 @@ build with `--target bun-linux-x64-musl` (or `bun-linux-arm64-musl`).
   `bunavel/auth/better-auth` (better-auth), `bunavel/health` (`bunavel/sql`, `bunavel/redis` and other
   indicators' packages), `bunavel/inngest` (`inngest/connect`).
 - **Loaded at startup, install with the feature:** `inngest` for `bunavel/inngest`, `bullmq` and
-  `ioredis` for `bunavel/queue`, `graphql` and `graphql-ws` for `bunavel/graphql`, `typeorm` for
+  `ioredis` for `bunavel/queue`, `@hatchet-dev/typescript-sdk` for `bunavel/hatchet`, `graphql` and `graphql-ws` for `bunavel/graphql`, `typeorm` for
   `bunavel/typeorm`, `mongoose` for `bunavel/mongoose`. Without one the app fails as it starts, naming
   the packages to add (`bunavel/queue needs bullmq and ioredis: bun add bullmq ioredis`), and `build`
   reports it as missing.
 
 Some packages import such a feature lazily: `bunavel/health` for its queue indicator, `bunavel/mail` for
-queued sending, and `bunavel/outbox` (and so `bunavel/webhooks`) for its BullMQ and Inngest publishers.
+queued sending, and `bunavel/outbox` (and so `bunavel/webhooks`) for its BullMQ, Inngest and Hatchet publishers.
 When that feature's SDK peers are missing, `build` leaves the `import()` external and lists it. The same
 goes for the TypeORM and Mongoose health indicators. Only the part that needs the peer fails, with an
 error naming the packages to add (`bun add bullmq ioredis`).

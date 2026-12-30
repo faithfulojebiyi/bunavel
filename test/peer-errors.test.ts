@@ -147,6 +147,14 @@ test('outbox names inngest for bunavel/inngest', async () => {
   );
 });
 
+test('outbox names the Hatchet SDK for bunavel/hatchet', async () => {
+  fakePackage(dir, 'hatchet', withoutSdk('hatchet', '@hatchet-dev/typescript-sdk/v1'));
+
+  await expect(outbox.loadHatchet()).rejects.toThrow(
+    'bunavel/hatchet needs @hatchet-dev/typescript-sdk: bun add @hatchet-dev/typescript-sdk, and register HatchetModule',
+  );
+});
+
 test("lazy imports of packages with staticPeers stay out of TypeScript's program", () => {
   // `import('@bunavel/queue')` makes tsc (and bun check) type-check @bunavel/queue in every app
   // that imports bunavel/health, mail or outbox, failing where bullmq isn't installed.

@@ -80,7 +80,7 @@ export interface OutboxModuleOptions {
    */
   ensureSchema?: boolean;
   /**
-   * Where messages go, by name: `queuePublisher()`, `inngestPublisher()`,
+   * Where messages go, by name: `queuePublisher()`, `inngestPublisher()`, `hatchetPublisher()`,
    * `eventsPublisher()`, a function or your own. `local` (the `@OnOutboxMessage` handlers) is
    * built in.
    */

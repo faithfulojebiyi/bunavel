@@ -2,7 +2,7 @@ import type { Token } from '@bunavel/core';
 import { isModuleNotFound } from '@bunavel/core/internal';
 
 /*
- * @bunavel/queue, /inngest, /events, /locks and /microservices are optional peers: imported only by the
+ * @bunavel/queue, /inngest, /hatchet, /events, /locks and /microservices are optional peers: imported only by the
  * publisher (or the relay's leader election) that needs one, at boot. The shapes below are
  * what this package uses of them, so it typechecks (its sources ship as .ts) without them
  * installed. The specifiers stay literal so `bun build` still bundles a peer the app has
@@ -111,6 +111,35 @@ export async function loadEvents(): Promise<{ EventEmitter: Token<EventEmitterLi
     return await import('@bunavel/events');
   } catch (error) {
     throw missing('@bunavel/events', 'EventsModule', error);
+  }
+}
+
+/** What `hatchetPublisher` uses of `Hatchet`. */
+export interface HatchetLike {
+  push(
+    key: string,
+    payload: never,
+    options?: { additionalMetadata?: Record<string, string> },
+  ): Promise<void>;
+  runNoWait(
+    task: never,
+    input: never,
+    options?: { additionalMetadata?: Record<string, string> },
+  ): Promise<unknown>;
+}
+
+type ErrorClass = abstract new (...args: never[]) => Error;
+
+export async function loadHatchet(): Promise<{
+  Hatchet: Token<HatchetLike>;
+  HatchetValidationError: ErrorClass;
+  IdempotencyCollisionError: ErrorClass;
+}> {
+  try {
+    // `as string`: as for @bunavel/inngest above.
+    return await import('@bunavel/hatchet' as string);
+  } catch (error) {
+    throw missing('@bunavel/hatchet', 'HatchetModule', error, ['@hatchet-dev/typescript-sdk']);
   }
 }
 

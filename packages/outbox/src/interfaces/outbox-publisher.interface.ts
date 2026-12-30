@@ -24,7 +24,7 @@ export type OutboxPublishFunction = (
 
 /**
  * Builds a publisher at boot from the app's providers. The built-in factories import their
- * peer package (`@bunavel/queue`, `/inngest`, `/events`) here, so an app installs only the
+ * peer package (`@bunavel/queue`, `/inngest`, `/hatchet`, `/events`) here, so an app installs only the
  * one it uses.
  */
 export interface OutboxPublisherFactory {

@@ -103,13 +103,14 @@ OutboxModule.forRoot({
 });
 ```
 
-| Publisher                                                                                         | Sends                                                                                                                                                                |
-| ------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `queuePublisher({ queue, jobName?, data?, jobOptions? })`                                         | A BullMQ job through [queues](/docs/application/queues), with `jobId` set to the message id. `queue` may be a function of the message.                               |
-| `inngestPublisher({ name?, data? })`                                                              | An event through [Inngest](/docs/application/inngest)'s client, with `id` set to the message id and `ts` to the creation time.                                       |
-| `eventsPublisher({ event?, payload? })`                                                           | `emitAsync()` on the [events](/docs/application/events) emitter. A listener's error retries the message only if the listener sets `suppressErrors: false`.           |
-| `microservicePublisher({ client, mode?, pattern?, data? })`                                       | Emits through a [microservices](/docs/microservices/overview) client, the topic as the pattern unless `pattern` is set. With `mode: 'send'` a handler error retries. |
-| a function `(message, { signal }) => ...`, `functionPublisher(fn)`, or an object with `publish()` | Your own.                                                                                                                                                            |
+| Publisher                                                                                         | Sends                                                                                                                                                                                                             |
+| ------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `queuePublisher({ queue, jobName?, data?, jobOptions? })`                                         | A BullMQ job through [queues](/docs/application/queues), with `jobId` set to the message id. `queue` may be a function of the message.                                                                            |
+| `inngestPublisher({ name?, data? })`                                                              | An event through [Inngest](/docs/application/inngest)'s client, with `id` set to the message id and `ts` to the creation time.                                                                                    |
+| `hatchetPublisher({ tasks?, key?, payload? })`                                                    | Runs the [Hatchet](/docs/application/hatchet) task or workflow that `tasks` has for the topic, or else pushes an event. The message id goes along as `outbox_message_id` metadata. The payload must be an object. |
+| `eventsPublisher({ event?, payload? })`                                                           | `emitAsync()` on the [events](/docs/application/events) emitter. A listener's error retries the message only if the listener sets `suppressErrors: false`.                                                        |
+| `microservicePublisher({ client, mode?, pattern?, data? })`                                       | Emits through a [microservices](/docs/microservices/overview) client, the topic as the pattern unless `pattern` is set. With `mode: 'send'` a handler error retries.                                              |
+| a function `(message, { signal }) => ...`, `functionPublisher(fn)`, or an object with `publish()` | Your own.                                                                                                                                                                                                         |
 
 By default the topic is the job or event name and the payload is the data. Only the peer package of the publisher you use needs to be installed.
 
@@ -354,6 +355,8 @@ The relay deletes published rows after `retention.published`, sweeping every `re
 ### Publishers
 
 - `inngestPublisher`: Inngest ignores a repeated event id for 24 hours.
+- `hatchetPublisher`: give the task or workflow an `idempotency`, as in
+  [Hatchet](/docs/application/hatchet#with-the-outbox).
 - `microservicePublisher` emits by default. With `mode: 'send'` it waits for the reply.
 - Each factory imports its peer package at boot.
 - A message has nowhere to go when no handler takes its topic and there isn't exactly one publisher, or when `route()` returns `undefined` or an unknown name.

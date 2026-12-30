@@ -171,6 +171,9 @@ jobs:
       # Restarts the broker for the Kafka reconnect case.
       TEST_KAFKA_RESTART: docker restart $(docker ps -q --filter ancestor=apache/kafka:4.3.1)
       TEST_INNGEST_DEV_URL: http://localhost:8288
+      # TEST_HATCHET_TOKEN is set by the step that starts Hatchet.
+      TEST_HATCHET_HOST_PORT: localhost:7077
+      TEST_HATCHET_API_URL: http://localhost:8888
       TEST_MQTT_URL: mqtt://localhost:1883
       TEST_MONGO_URL: mongodb://127.0.0.1:27017/?replicaSet=rs0&directConnection=true
       TEST_MONGO_STANDALONE_URL: mongodb://127.0.0.1:27018/
@@ -218,6 +221,31 @@ jobs:
           docker run -d --name inngest --network host inngest/inngest:v1.53.0 inngest dev --no-discovery
           for i in $(seq 1 60); do curl -sf http://localhost:8288 >/dev/null && nc -z localhost 8289 && exit 0; sleep 1; done
           docker logs inngest; exit 1
+      # test/hatchet-*engine.test.ts. Its own database in the Postgres service; the tenant is the one
+      # the image seeds.
+      - name: Start Hatchet
+        run: |
+          docker exec "$(docker ps -q --filter publish=5432)" createdb -U bunavel hatchet
+          docker run -d --name hatchet --add-host host.docker.internal:host-gateway \
+            -p 7077:7077 -p 8888:8888 \
+            -e DATABASE_URL='postgresql://bunavel:bunavel@host.docker.internal:5432/hatchet?sslmode=disable' \
+            -e SERVER_AUTH_COOKIE_DOMAIN=localhost -e SERVER_AUTH_COOKIE_INSECURE=t \
+            -e SERVER_GRPC_BIND_ADDRESS=0.0.0.0 -e SERVER_GRPC_INSECURE=t -e SERVER_GRPC_PORT=7077 \
+            -e SERVER_GRPC_BROADCAST_ADDRESS=localhost:7077 -e SERVER_URL=http://localhost:8888 \
+            ghcr.io/hatchet-dev/hatchet/hatchet-lite:v0.126.7
+          for i in $(seq 1 60); do
+            curl -sf http://localhost:8888/api/v1/meta >/dev/null && nc -z localhost 7077 && break
+            if [ "$i" = 60 ]; then docker logs hatchet; exit 1; fi
+            sleep 1
+          done
+          token=$(docker exec hatchet /hatchet-admin token create --config /config \
+            --tenant-id 707d0855-80ab-4e1f-a156-f1c4546cbf52 | tail -1 | tr -d '\r\n')
+          # A JWT; anything else is an error message.
+          if ! [[ "$token" =~ ^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$ ]]; then
+            docker logs hatchet; exit 1
+          fi
+          echo "::add-mask::$token"
+          echo "TEST_HATCHET_TOKEN=$token" >> "$GITHUB_ENV"
       - name: Create the S3 test bucket
         run: aws --endpoint-url "$TEST_S3_ENDPOINT" s3api create-bucket --bucket "$TEST_S3_BUCKET"
         env:
